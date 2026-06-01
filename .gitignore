@@ -65,6 +65,9 @@ Desktop.ini
 dyhoutput.txt
 omcoutput.txt
 
+# Local installer archives
+OMEdit/OMEditLIB/Miniconda3-latest-Linux-x86_64.sh
+
 # Python local state
 __pycache__/
 *.py[cod]
