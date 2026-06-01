@@ -139,7 +139,7 @@ QString ModelSourcePathCache::cacheFileName(LibraryTreeItem *pLibraryTreeItem)
     return "";
   }
 
-  return QDir(modelFileInfo.absolutePath()).absoluteFilePath(QString("%1.ecos.json").arg(pLibraryTreeItem->getNameStructure()));
+  return QDir(modelFileInfo.absolutePath()).absoluteFilePath(QString("%1.cosim.json").arg(pLibraryTreeItem->getNameStructure()));
 }
 
 QString ModelSourcePathCache::fmuRegistryFileName(const QString &modelFileName)

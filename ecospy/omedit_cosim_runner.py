@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run an ECOS co-simulation from OMEdit topology or Modelica source files."""
+"""Run a COSIM co-simulation from OMEdit topology or Modelica source files."""
 
 from __future__ import annotations
 
@@ -913,7 +913,7 @@ def run(args: argparse.Namespace) -> int:
     components = topology.get("components", [])
     connections = topology.get("connections", [])
     if not connections:
-        print("warning: no Modelica connect() equations were found for ECOS.")
+        print("warning: no Modelica connect() equations were found for COSIM.")
     _resolve_component_fmus(components, topology_path, result_file.parent, args)
     _validate_components(components)
 

@@ -65,7 +65,7 @@
 
 namespace {
 
-QString ecosSourceCacheFileName(const SimulationOptions &simulationOptions)
+QString cosimSourceCacheFileName(const SimulationOptions &simulationOptions)
 {
   const QString modelFileName = simulationOptions.getFileName();
   if (modelFileName.isEmpty()) {
@@ -75,7 +75,7 @@ QString ecosSourceCacheFileName(const SimulationOptions &simulationOptions)
   if (!modelFileInfo.exists()) {
     return "";
   }
-  return QDir(modelFileInfo.absolutePath()).absoluteFilePath(QString("%1.ecos.json").arg(simulationOptions.getClassName()));
+  return QDir(modelFileInfo.absolutePath()).absoluteFilePath(QString("%1.cosim.json").arg(simulationOptions.getClassName()));
 }
 
 }
@@ -299,7 +299,7 @@ void SimulationDialog::setUpForm()
   mpLaunchAnimationCheckBox = new QCheckBox(tr("Launch Animation"));
 #endif
   mpCoSimulationCheckBox = new QCheckBox(tr("Co-Simulation"));
-  mpCoSimulationCheckBox->setToolTip(tr("Run the model with ECOS via the OMEdit co-simulation Python runner."));
+  mpCoSimulationCheckBox->setToolTip(tr("Run the model with COSIM via the OMEdit co-simulation Python runner."));
   QGridLayout *pLaunchOptionsLayout = new QGridLayout;
   pLaunchOptionsLayout->setAlignment(Qt::AlignTop);
   pLaunchOptionsLayout->addWidget(mpBuildOnlyCheckBox, 0, 0);
@@ -1458,7 +1458,7 @@ void SimulationDialog::createAndShowSimulationOutputWidget(const SimulationOptio
   if (simulationOptions.isReSimulate() && simulationOptions.getLaunchAlgorithmicDebugger()) {
     showAlgorithmicDebugger(simulationOptions);
   } else if (simulationOptions.getCoSimulation()) {
-    const QString sourceCacheFileName = ecosSourceCacheFileName(simulationOptions);
+    const QString sourceCacheFileName = cosimSourceCacheFileName(simulationOptions);
     CoSimSimulationOutputWidget *pCoSimSimulationOutputWidget = new CoSimSimulationOutputWidget(simulationOptions, sourceCacheFileName);
     MessagesWidget::instance()->addSimulationOutputTab(pCoSimSimulationOutputWidget, simulationOptions.getOutputFileName());
     pCoSimSimulationOutputWidget->start();
@@ -1733,7 +1733,7 @@ void SimulationDialog::saveTranslationFlagsAnnotation()
 
 /*!
  * \brief SimulationDialog::saveModelBeforeCoSimulation
- * Saves the current model before running ECOS so the Python runner sees the
+ * Saves the current model before running COSIM so the Python runner sees the
  * latest parameter modifiers and connect() equations from the .mo file.
  */
 bool SimulationDialog::saveModelBeforeCoSimulation()
@@ -2092,7 +2092,7 @@ void SimulationDialog::simulationProcessFinished(SimulationOptions simulationOpt
 
 /*!
  * \brief SimulationDialog::cosimSimulationProcessFinished
- * Handles the ECOS CSV result after the co-simulation process has finished.
+ * Handles the COSIM CSV result after the co-simulation process has finished.
  */
 bool SimulationDialog::cosimSimulationProcessFinished(SimulationOptions simulationOptions, const QString &resultFilePath,
                                                      QDateTime resultFileLastModifiedDateTime)
