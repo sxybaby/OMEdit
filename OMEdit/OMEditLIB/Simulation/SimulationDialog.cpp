@@ -43,9 +43,11 @@
 #endif
 
 #include "Simulation/SimulationOutputWidget.h"
+#include "Simulation/CoSimSimulationOutputWidget.h"
 #include "Plotting/VariablesWidget.h"
 #include "Plotting/PlotWindowContainer.h"
 #include "Modeling/Commands.h"
+#include "Modeling/ModelSourcePathCache.h"
 #include "../SimulationRuntime/c/util/simulation_options.h"
 #ifndef OM_DISABLE_ANIMA
 #if !defined(WITHOUT_OSG)
@@ -60,6 +62,23 @@
 #include <QMessageBox>
 
 #include <limits>
+
+namespace {
+
+QString ecosSourceCacheFileName(const SimulationOptions &simulationOptions)
+{
+  const QString modelFileName = simulationOptions.getFileName();
+  if (modelFileName.isEmpty()) {
+    return "";
+  }
+  const QFileInfo modelFileInfo(modelFileName);
+  if (!modelFileInfo.exists()) {
+    return "";
+  }
+  return QDir(modelFileInfo.absolutePath()).absoluteFilePath(QString("%1.ecos.json").arg(simulationOptions.getClassName()));
+}
+
+}
 
 /*!
  * \class SimulationDialog
@@ -279,6 +298,8 @@ void SimulationDialog::setUpForm()
   // Launch Animation
   mpLaunchAnimationCheckBox = new QCheckBox(tr("Launch Animation"));
 #endif
+  mpCoSimulationCheckBox = new QCheckBox(tr("Co-Simulation"));
+  mpCoSimulationCheckBox->setToolTip(tr("Run the model with ECOS via the OMEdit co-simulation Python runner."));
   QGridLayout *pLaunchOptionsLayout = new QGridLayout;
   pLaunchOptionsLayout->setAlignment(Qt::AlignTop);
   pLaunchOptionsLayout->addWidget(mpBuildOnlyCheckBox, 0, 0);
@@ -289,6 +310,7 @@ void SimulationDialog::setUpForm()
 #else
   pLaunchOptionsLayout->addWidget(mpLaunchAlgorithmicDebuggerCheckBox, 1, 0, 1, 2);
 #endif
+  pLaunchOptionsLayout->addWidget(mpCoSimulationCheckBox, 2, 0, 1, 2);
   // set General Tab Layout
   QGridLayout *pGeneralTabLayout = new QGridLayout;
   pGeneralTabLayout->setAlignment(Qt::AlignTop);
@@ -970,6 +992,7 @@ void SimulationDialog::applySimulationOptions(SimulationOptions simulationOption
   // Simulate with Animation checkbox
   mpLaunchAnimationCheckBox->setChecked(simulationOptions.getSimulateWithAnimation());
 #endif
+  mpCoSimulationCheckBox->setChecked(simulationOptions.getCoSimulation());
   // build only
   mpBuildOnlyCheckBox->setChecked(simulationOptions.getBuildOnly());
   // Translation Flags
@@ -1178,6 +1201,7 @@ SimulationOptions SimulationDialog::createSimulationOptions()
 #if !defined(WITHOUT_OSG)
   simulationOptions.setSimulateWithAnimation(mpLaunchAnimationCheckBox->isChecked());
 #endif
+  simulationOptions.setCoSimulation(mpCoSimulationCheckBox->isChecked());
 
   mpTranslationFlagsWidget->createSimulationOptions(&simulationOptions);
 
@@ -1416,7 +1440,7 @@ SimulationOptions SimulationDialog::createSimulationOptions()
   simulationOptions.setIsValid(true);
   simulationOptions.setReSimulate(mIsReSimulate);
 
-  simulationOptions.setFileName(mFileName);
+  simulationOptions.setFileName(mFileName.isEmpty() ? MainWindow::instance()->getOMCProxy()->getSourceFile(mClassName) : mFileName);
   simulationOptions.setTargetLanguage(OptionsDialog::instance()->getSimulationPage()->getTargetLanguageComboBox()->currentText());
   return simulationOptions;
 }
@@ -1433,6 +1457,16 @@ void SimulationDialog::createAndShowSimulationOutputWidget(const SimulationOptio
    */
   if (simulationOptions.isReSimulate() && simulationOptions.getLaunchAlgorithmicDebugger()) {
     showAlgorithmicDebugger(simulationOptions);
+  } else if (simulationOptions.getCoSimulation()) {
+    const QString sourceCacheFileName = ecosSourceCacheFileName(simulationOptions);
+    CoSimSimulationOutputWidget *pCoSimSimulationOutputWidget = new CoSimSimulationOutputWidget(simulationOptions, sourceCacheFileName);
+    MessagesWidget::instance()->addSimulationOutputTab(pCoSimSimulationOutputWidget, simulationOptions.getOutputFileName());
+    pCoSimSimulationOutputWidget->start();
+    if (OptionsDialog::instance()->getSimulationPage()->getSwitchToPlottingPerspectiveCheckBox()->isChecked()) {
+      MainWindow::instance()->switchToPlottingPerspectiveSlot();
+    } else {
+      MainWindow::instance()->getVariablesDockWidget()->show();
+    }
   } else {
     SimulationOutputWidget *pSimulationOutputWidget = new SimulationOutputWidget(simulationOptions);
     MessagesWidget::instance()->addSimulationOutputTab(pSimulationOutputWidget, simulationOptions.getOutputFileName());
@@ -1698,12 +1732,43 @@ void SimulationDialog::saveTranslationFlagsAnnotation()
 }
 
 /*!
+ * \brief SimulationDialog::saveModelBeforeCoSimulation
+ * Saves the current model before running ECOS so the Python runner sees the
+ * latest parameter modifiers and connect() equations from the .mo file.
+ */
+bool SimulationDialog::saveModelBeforeCoSimulation()
+{
+  if (mIsReSimulate || !mpLibraryTreeItem) {
+    return true;
+  }
+
+  if (mpLibraryTreeItem->getModelWidget()) {
+    mpLibraryTreeItem->getModelWidget()->processPendingModelUpdate();
+  }
+
+  if (mpLibraryTreeItem->isSaved()) {
+    return true;
+  }
+
+  return MainWindow::instance()->getLibraryWidget()->saveLibraryTreeItem(mpLibraryTreeItem);
+}
+
+/*!
  * \brief SimulationDialog::performSimulation
  * Translates the model and starts the simulation.
  * \param simulationOptions
  */
 void SimulationDialog::performSimulation(const SimulationOptions &simulationOptions)
 {
+  if (simulationOptions.getCoSimulation()) {
+    if (!saveModelBeforeCoSimulation()) {
+      return;
+    }
+    ModelSourcePathCache::writeCache(mpLibraryTreeItem);
+    createAndShowSimulationOutputWidget(simulationOptions);
+    return;
+  }
+
   QString simulationParameters;
   /* build the simulation parameters */
   simulationParameters.append("startTime=").append(mpStartTimeTextBox->text());
@@ -2023,6 +2088,51 @@ void SimulationDialog::simulationProcessFinished(SimulationOptions simulationOpt
       QDesktopServices::openUrl(url);
     }
   }
+}
+
+/*!
+ * \brief SimulationDialog::cosimSimulationProcessFinished
+ * Handles the ECOS CSV result after the co-simulation process has finished.
+ */
+bool SimulationDialog::cosimSimulationProcessFinished(SimulationOptions simulationOptions, const QString &resultFilePath,
+                                                     QDateTime resultFileLastModifiedDateTime)
+{
+  QFileInfo resultFileInfo(resultFilePath);
+  resultFileInfo.setCaching(false);
+  QDateTime resultFileModificationTime = resultFileInfo.lastModified();
+  bool resultFileExists = resultFileInfo.exists();
+  bool resultFileNewer = !resultFileLastModifiedDateTime.isValid() || resultFileLastModifiedDateTime.secsTo(resultFileModificationTime) >= 0;
+  bool resultFileNonZeroSize = resultFileExists
+      && MainWindow::instance()->getOMCProxy()->readSimulationResultSize(resultFileInfo.absoluteFilePath()) > 0;
+
+  if (!resultFileExists || !resultFileNewer || !resultFileNonZeroSize) {
+    MessagesWidget::instance()->addGUIMessage(MessageItem(MessageItem::Modelica,
+                                                          tr("Unable to load COSIM simulation result file %1.").arg(resultFilePath),
+                                                          Helper::scriptingKind, Helper::errorLevel));
+    return false;
+  }
+
+  QStringList variablesList = MainWindow::instance()->getOMCProxy()->readSimulationResultVars(resultFileInfo.absoluteFilePath());
+  if (variablesList.isEmpty()) {
+    MessagesWidget::instance()->addGUIMessage(MessageItem(MessageItem::Modelica,
+                                                          tr("No variables found in COSIM simulation result file %1.").arg(resultFilePath),
+                                                          Helper::scriptingKind, Helper::errorLevel));
+    return false;
+  }
+
+  VariablesWidget *pVariablesWidget = MainWindow::instance()->getVariablesWidget();
+  if (OptionsDialog::instance()->getSimulationPage()->getSwitchToPlottingPerspectiveCheckBox()->isChecked()) {
+    MainWindow::instance()->switchToPlottingPerspectiveSlot();
+  } else {
+    MainWindow::instance()->getVariablesDockWidget()->show();
+  }
+
+  simulationOptions.setOutputFormat("csv");
+  simulationOptions.setResultFileName(resultFileInfo.fileName());
+  simulationOptions.setWorkingDirectory(resultFileInfo.absoluteDir().absolutePath());
+  pVariablesWidget->insertVariablesItemsToTree(resultFileInfo.fileName(), resultFileInfo.absoluteDir().absolutePath(), variablesList, simulationOptions);
+  MainWindow::instance()->getPlotWindowContainer()->showDiagramWindow(0, false);
+  return true;
 }
 
 /*!

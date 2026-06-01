@@ -70,6 +70,7 @@ public:
     setLaunchTransformationalDebugger(false);
     setLaunchAlgorithmicDebugger(false);
     setSimulateWithAnimation(false);
+    setCoSimulation(false);
     // Translation
     setMatchingAlgorithm("PFPlusExt");
     setIndexReductionMethod("dynamicStateSelection");
@@ -170,6 +171,8 @@ public:
   bool getLaunchAlgorithmicDebugger() const {return mLaunchAlgorithmicDebugger;}
   void setSimulateWithAnimation(bool simulateWithAnimation) {mSimulateWithAnimation = simulateWithAnimation;}
   bool getSimulateWithAnimation() const {return mSimulateWithAnimation;}
+  void setCoSimulation(bool coSimulation) {mCoSimulation = coSimulation;}
+  bool getCoSimulation() const {return mCoSimulation;}
 
   void setMatchingAlgorithm(const QString &matchingAlgorithm) {mMatchingAlgorithm = matchingAlgorithm;}
   QString getMatchingAlgorithm() const {return mMatchingAlgorithm;}
@@ -296,6 +299,7 @@ private:
   bool mLaunchTransformationalDebugger;
   bool mLaunchAlgorithmicDebugger;
   bool mSimulateWithAnimation;
+  bool mCoSimulation;
   // Translation
   QString mMatchingAlgorithm;
   QString mIndexReductionMethod;

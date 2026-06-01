@@ -111,6 +111,7 @@ private:
 #if !defined(WITHOUT_OSG)
   QCheckBox *mpLaunchAnimationCheckBox;
 #endif
+  QCheckBox *mpCoSimulationCheckBox;
   // Interactive Simulation Tab
   QWidget *mpInteractiveSimulationTab;
   // Translation Tab
@@ -197,6 +198,7 @@ private:
   void saveExperimentAnnotation();
   void saveSimulationFlagsAnnotation();
   void saveTranslationFlagsAnnotation();
+  bool saveModelBeforeCoSimulation();
   void performSimulation(const SimulationOptions &simulationOptions);
   void saveDialogGeometry();
 public:
@@ -205,6 +207,8 @@ public:
   void reSimulate(SimulationOptions simulationOptions);
   void showAlgorithmicDebugger(SimulationOptions simulationOptions);
   void simulationProcessFinished(SimulationOptions simulationOptions, QDateTime resultFileLastModifiedDateTime);
+  bool cosimSimulationProcessFinished(SimulationOptions simulationOptions, const QString &resultFilePath,
+                                      QDateTime resultFileLastModifiedDateTime);
   bool createOpcUaClient(SimulationOptions simulationOptions, QString *pErrorString);
 public slots:
   void numberOfIntervalsRadioToggled(bool toggle);

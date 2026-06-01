@@ -77,6 +77,7 @@ set(OMEDITLIB_SOURCES Util/Helper.cpp
                       Modeling/DocumentationWidget.cpp
                       Simulation/TranslationFlagsWidget.cpp
                       Simulation/SimulationDialog.cpp
+                      Simulation/CoSimSimulationOutputWidget.cpp
                       Simulation/SimulationOutputWidget.cpp
                       Simulation/SimulationOutputHandler.cpp
                       Simulation/OpcUaClient.cpp
@@ -196,6 +197,7 @@ set(OMEDITLIB_HEADERS Util/Helper.h
                       Simulation/SimulationOptions.h
                       Simulation/TranslationFlagsWidget.h
                       Simulation/SimulationDialog.h
+                      Simulation/CoSimSimulationOutputWidget.h
                       Simulation/SimulationOutputWidget.h
                       Simulation/SimulationOutputHandler.h
                       Simulation/OpcUaClient.h
