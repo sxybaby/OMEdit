@@ -33,6 +33,7 @@
  */
 
 #include "ImportFMUDialog.h"
+#include "FMI/CoSimFMUImport.h"
 #include "MainWindow.h"
 #include "OMC/OMCProxy.h"
 #include "Modeling/LibraryTreeWidget.h"
@@ -173,11 +174,18 @@ void ImportFMUDialog::importFMU()
   } else {
     outputDirectory = mpOutputDirectoryTextBox->text();
   }
-  QString fmuFileName = MainWindow::instance()->getOMCProxy()->importFMU(mpFmuFileTextBox->text(), outputDirectory,
-                                                                         mpLogLevelComboBox->itemData(mpLogLevelComboBox->currentIndex()).toInt(),
-                                                                         mpDebugLoggingCheckBox->isChecked(),
-                                                                         mpGenerateIntputConnectors->isChecked(),
-                                                                         mpGenerateOutputConnectors->isChecked(), mpModelNameTextBox->text());
+  QString fmuFileName;
+  QString coSimulationImportError;
+  CoSimFMUImport::importCoSimulationFMU(mpFmuFileTextBox->text(), outputDirectory, mpModelNameTextBox->text(),
+                                        mpGenerateIntputConnectors->isChecked(), mpGenerateOutputConnectors->isChecked(),
+                                        &fmuFileName, &coSimulationImportError);
+  if (fmuFileName.isEmpty()) {
+    fmuFileName = MainWindow::instance()->getOMCProxy()->importFMU(mpFmuFileTextBox->text(), outputDirectory,
+                                                                   mpLogLevelComboBox->itemData(mpLogLevelComboBox->currentIndex()).toInt(),
+                                                                   mpDebugLoggingCheckBox->isChecked(),
+                                                                   mpGenerateIntputConnectors->isChecked(),
+                                                                   mpGenerateOutputConnectors->isChecked(), mpModelNameTextBox->text());
+  }
   if (!fmuFileName.isEmpty()) {
     ModelSourcePathCache::registerImportedFMU(fmuFileName, mpFmuFileTextBox->text());
     MainWindow::instance()->getLibraryWidget()->openFile(fmuFileName);

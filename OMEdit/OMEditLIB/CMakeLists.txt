@@ -81,6 +81,7 @@ set(OMEDITLIB_SOURCES Util/Helper.cpp
                       Simulation/SimulationOutputHandler.cpp
                       Simulation/OpcUaClient.cpp
                       Simulation/ArchivedSimulationsWidget.cpp
+                      FMI/CoSimFMUImport.cpp
                       FMI/ImportFMUDialog.cpp
                       FMI/ImportFMUModelDescriptionDialog.cpp
                       FMI/FMUExportOutputWidget.cpp
@@ -199,6 +200,7 @@ set(OMEDITLIB_HEADERS Util/Helper.h
                       Simulation/SimulationOutputHandler.h
                       Simulation/OpcUaClient.h
                       Simulation/ArchivedSimulationsWidget.h
+                      FMI/CoSimFMUImport.h
                       FMI/ImportFMUDialog.h
                       FMI/ImportFMUModelDescriptionDialog.h
                       FMI/FMUExportOutputWidget.h
@@ -467,8 +469,10 @@ endif()
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 REQUIRED)
+find_package(ZLIB REQUIRED)
 target_link_libraries(OMEditLib PRIVATE pybind11::embed)
 target_link_libraries(OMEditLib PRIVATE Python3::Python)
+target_link_libraries(OMEditLib PRIVATE ZLIB::ZLIB)
 
 # Silence OpenGL deprecation warnings on macOS
 if(APPLE)

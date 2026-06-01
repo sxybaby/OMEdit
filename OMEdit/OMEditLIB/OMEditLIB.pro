@@ -35,6 +35,7 @@ ICON = Resources/icons/omedit.icns
 
 TEMPLATE = lib
 CONFIG += staticlib
+LIBS += -lz
 
 TRANSLATIONS = Resources/nls/OMEdit_de.ts \
   Resources/nls/OMEdit_es.ts \
@@ -150,6 +151,7 @@ SOURCES += Util/Helper.cpp \
   Simulation/SimulationOutputHandler.cpp \
   Simulation/OpcUaClient.cpp \
   Simulation/ArchivedSimulationsWidget.cpp \
+  FMI/CoSimFMUImport.cpp \
   FMI/ImportFMUDialog.cpp \
   FMI/ImportFMUModelDescriptionDialog.cpp \
   FMI/FMUExportOutputWidget.cpp \
@@ -266,6 +268,7 @@ HEADERS  += Util/Helper.h \
   Simulation/SimulationOutputHandler.h \
   Simulation/OpcUaClient.h \
   Simulation/ArchivedSimulationsWidget.h \
+  FMI/CoSimFMUImport.h \
   FMI/ImportFMUDialog.h \
   FMI/ImportFMUModelDescriptionDialog.h \
   FMI/FMUExportOutputWidget.h \
