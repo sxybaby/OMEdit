@@ -1,0 +1,45 @@
+name: omedit
+dependencies:
+  # Core Python environment
+  - python=3.10
+  
+  # Build tools
+  - cmake>=3.20
+  - ninja
+  - git
+  - pkg-config
+  
+  # Qt framework (avoiding qtwebengine to prevent version conflicts)
+  - qt=5.15.*
+  - qttools
+  - qtwebkit
+  
+  # Graphics and visualization libraries
+  - openscenegraph
+  
+  # Python integration
+  - pybind11
+  - cython
+  - numpy
+  
+  # Math libraries
+  - openblas
+  - lapack
+  - boost
+  
+  # System dependencies
+  - libcurl
+  - libiconv
+  - gettext
+  - zlib
+  - expat
+  
+  # Windows-specific (MSVC compatibility)
+  - vs2019_win-64  # MSVC runtime libraries (Windows only)
+  
+  # pip dependencies
+  - pip
+  - pip:
+    - pyzmq
+
+# conda env update -f .\conda-environment.yml --prune

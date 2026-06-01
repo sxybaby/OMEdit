@@ -1,0 +1,154 @@
+{
+    // See https://go.microsoft.com//fwlink//?linkid=834763 for more information about this file.
+    "configurations": [
+      {
+        "name": "x86-Debug-conda",
+        "generator": "Ninja",
+        "configurationType": "Debug",
+        "inheritEnvironments": [ "msvc_x64_x64" ],
+        "buildRoot": "${projectDir}\\build\\${name}",
+        "installRoot": "${projectDir}\\install\\${name}",
+        "cmakeCommandArgs": "",
+        "cmakeToolchain": "D:\\ProgramData\\miniconda3\\envs\\omedit_win\\Library\\share\\cmake\\qt5\\Qt5Config.cmake",
+        "variables": [
+          {
+            "name": "OM_WITH_CONDA",
+            "value": "ON",
+            "type": "BOOL"
+          },
+          {
+            "name": "CMAKE_PREFIX_PATH",
+            "value": "D:\\ProgramData\\miniconda3\\envs\\omedit_win",
+            "type": "PATH"
+          },
+          {
+            "name": "OM_USE_CCACHE",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_ENABLE_GUI_CLIENTS",
+            "value": "ON",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMEDIT_ENABLE_QTWEBENGINE",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMC_ENABLE_FORTRAN",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMC_ENABLE_IPOPT",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "CMAKE_INSTALL_PREFIX",
+            "value": "./install",
+            "type": "PATH"
+          },
+          {
+            "name": "CMAKE_CXX_FLAGS",
+            "value": "/EHsc",
+            "type": "STRING"
+          },
+          {
+            "name": "CMAKE_C_FLAGS",
+            "value": "-ID:/ProgramData/miniconda3/envs/omedit_win/Library/include",
+            "type": "STRING"
+          },
+          {
+            "name": "CMAKE_LINKER_FLAGS",
+            "value": "-LD:/ProgramData/miniconda3/envs/omedit_win/Library/lib",
+            "type": "STRING"
+          },
+          {
+            "name": "OM_HAVE_PTHREADS",
+            "value": "ON",
+            "type": "BOOL"
+          }
+        ],
+        "environments": [
+          {
+            "PATH": "D:\\ProgramData\\miniconda3\\envs\\omedit_win\\Library\\bin;D:\\ProgramData\\miniconda3\\envs\\omedit_win\\Scripts;${env:PATH}",
+            "OPENMODELICAHOME": "D:\\Program Files\\OpenModelica1.25.4-64bit"
+          }
+        ],
+        "buildCommandArgs": "-v",
+        "ctestCommandArgs": ""
+      },
+      {
+        "name": "x86-Release-conda",
+        "generator": "Ninja",
+        "configurationType": "Release",
+        "inheritEnvironments": [ "msvc_x64_x64" ],
+        "buildRoot": "${projectDir}\\build\\${name}",
+        "installRoot": "${projectDir}\\install\\${name}",
+        "cmakeCommandArgs": "",
+        "variables": [
+          {
+            "name": "OM_WITH_CONDA",
+            "value": "ON",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_USE_CCACHE",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_ENABLE_GUI_CLIENTS",
+            "value": "ON",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMEDIT_ENABLE_QTWEBENGINE",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMC_ENABLE_FORTRAN",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "OM_OMC_ENABLE_IPOPT",
+            "value": "OFF",
+            "type": "BOOL"
+          },
+          {
+            "name": "CMAKE_INSTALL_PREFIX",
+            "value": "./install",
+            "type": "PATH"
+          },
+          {
+            "name": "CMAKE_CXX_FLAGS",
+            "value": "/EHsc",
+            "type": "STRING"
+          },
+          {
+            "name": "CMAKE_C_FLAGS",
+            "value": "-ID:/ProgramData/miniconda3/envs/omedit_win/Library/include",
+            "type": "STRING"
+          },
+          {
+            "name": "CMAKE_LINKER_FLAGS",
+            "value": "-LD:/ProgramData/miniconda3/envs/omedit_win/Library/lib",
+            "type": "STRING"
+          },
+          {
+            "name": "OM_HAVE_PTHREADS",
+            "value": "ON",
+            "type": "BOOL"
+          }
+        ],
+        "buildCommandArgs": "-v",
+        "ctestCommandArgs": ""
+      }
+
+    ]
+}

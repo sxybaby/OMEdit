@@ -1,0 +1,27 @@
+name: omedit_win
+channels:
+  - defaults
+dependencies:
+  - python=3.10
+  - openscenegraph
+  - qt=5.15
+  - git
+  - cmake
+  - ninja
+  - cython
+  - numpy
+  - pybind11
+  - expat
+  - pkg-config
+  - openblas
+  - gettext
+  - boost
+  - lapack
+  - libcurl
+  - libiconv
+  - zlib
+  - pthreads-win32
+  - openjdk=11
+  - qtwebkit
+  - libatomic_ops
+prefix: D:\ProgramData\miniconda3\envs\omedit_win
