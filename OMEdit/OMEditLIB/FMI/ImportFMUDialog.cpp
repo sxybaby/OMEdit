@@ -36,6 +36,7 @@
 #include "MainWindow.h"
 #include "OMC/OMCProxy.h"
 #include "Modeling/LibraryTreeWidget.h"
+#include "Modeling/ModelSourcePathCache.h"
 #include "Util/Helper.h"
 #include "Util/Utilities.h"
 #include "Util/StringHandler.h"
@@ -178,6 +179,7 @@ void ImportFMUDialog::importFMU()
                                                                          mpGenerateIntputConnectors->isChecked(),
                                                                          mpGenerateOutputConnectors->isChecked(), mpModelNameTextBox->text());
   if (!fmuFileName.isEmpty()) {
+    ModelSourcePathCache::registerImportedFMU(fmuFileName, mpFmuFileTextBox->text());
     MainWindow::instance()->getLibraryWidget()->openFile(fmuFileName);
   }
   // trace import modeldescription

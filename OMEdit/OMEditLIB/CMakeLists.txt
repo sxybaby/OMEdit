@@ -31,6 +31,7 @@ set(OMEDITLIB_SOURCES Util/Helper.cpp
                       Modeling/Commands.cpp
                       Modeling/ModelWidgetContainer.cpp
                       Modeling/ModelicaClassDialog.cpp
+                      Modeling/ModelSourcePathCache.cpp
                       Modeling/FunctionArgumentDialog.cpp
                       Modeling/InstallLibraryDialog.cpp
                       Search/SearchWidget.cpp
@@ -146,6 +147,7 @@ set(OMEDITLIB_HEADERS Util/Helper.h
                       Modeling/Commands.h
                       Modeling/ModelWidgetContainer.h
                       Modeling/ModelicaClassDialog.h
+                      Modeling/ModelSourcePathCache.h
                       Modeling/FunctionArgumentDialog.h
                       Modeling/InstallLibraryDialog.h
                       Search/SearchWidget.h

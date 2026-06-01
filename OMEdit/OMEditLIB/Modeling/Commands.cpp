@@ -34,6 +34,7 @@
 #include "Commands.h"
 #include "MainWindow.h"
 #include "DocumentationWidget.h"
+#include "Modeling/ModelSourcePathCache.h"
 
 #include <QDockWidget>
 #include <QMessageBox>
@@ -341,6 +342,7 @@ void DeleteComponentCommand::redoInternal()
   mpGraphicsView->deleteElementFromList(mpComponent);
   mpGraphicsView->addElementToOutOfSceneList(mpComponent);
   mpGraphicsView->deleteElementFromClass(mpComponent);
+  ModelSourcePathCache::writeCache(pModelWidget->getLibraryTreeItem());
 }
 
 /*!
@@ -370,6 +372,7 @@ void DeleteComponentCommand::undo()
   mpGraphicsView->addElementToList(mpComponent);
   mpGraphicsView->deleteElementFromOutOfSceneList(mpComponent);
   mpGraphicsView->addElementToClass(mpComponent);
+  ModelSourcePathCache::writeCache(pModelWidget->getLibraryTreeItem());
 }
 
 UpdateConnectionCommand::UpdateConnectionCommand(LineAnnotation *pConnectionLineAnnotation, QString oldAnnotaton, QString newAnnotation, UndoCommand *pParent)

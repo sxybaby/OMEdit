@@ -36,6 +36,7 @@
 #include "ItemDelegate.h"
 #include "MainWindow.h"
 #include "ModelWidgetContainer.h"
+#include "Modeling/ModelSourcePathCache.h"
 #include "FunctionArgumentDialog.h"
 #include "Options/OptionsDialog.h"
 #include "MessagesWidget.h"
@@ -4452,6 +4453,7 @@ bool LibraryWidget::saveLibraryTreeItem(LibraryTreeItem *pLibraryTreeItem)
   }
   /* Ticket #4788. Add the file to the recent files list. */
   if (result) {
+    ModelSourcePathCache::writeCache(pLibraryTreeItem);
     QString topLevelLibraryTreeItemName = StringHandler::getFirstWordBeforeDot(pLibraryTreeItem->getNameStructure());
     LibraryTreeItem *pTopLevelLibraryTreeItem = mpLibraryTreeModel->findLibraryTreeItem(topLevelLibraryTreeItemName);
     // Ticket #4987. Only add the top level model/package to recent files list.

@@ -35,6 +35,7 @@
 #include "Modeling/ModelWidgetContainer.h"
 #include "MainWindow.h"
 #include "LibraryTreeWidget.h"
+#include "Modeling/ModelSourcePathCache.h"
 #include "ElementTreeWidget.h"
 #include "ItemDelegate.h"
 #include "Options/OptionsDialog.h"
@@ -968,6 +969,7 @@ void GraphicsView::addElementToView(ModelInstance::Component *pComponent, bool i
     pDiagramGraphicsView->addElementToList(pDiagramElement);
     if (addElementToOMC) {
       pDiagramGraphicsView->addElementToClass(pDiagramElement);
+      ModelSourcePathCache::writeCache(mpModelWidget->getLibraryTreeItem());
     }
     if (clearSelection) {
       if (isDiagramView()) {
@@ -5833,6 +5835,7 @@ void ModelWidget::loadModelInstance(bool icon, const ModelInfo &modelInfo)
     MainWindow::instance()->writeNewApiProfiling(QString("Time for drawing graphical objects %1 secs").arg(QString::number(elapsed, 'f', 6)));
     MainWindow::instance()->writeNewApiProfiling("\n");
   }
+  ModelSourcePathCache::writeCache(mpLibraryTreeItem);
 
   // delete the old ModelInstance
   if (pOldModelInstance) {
@@ -7600,6 +7603,7 @@ void ModelWidget::updateModel()
 {
   LibraryTreeModel *pLibraryTreeModel = MainWindow::instance()->getLibraryWidget()->getLibraryTreeModel();
   pLibraryTreeModel->updateLibraryTreeItemClassText(mpLibraryTreeItem);
+  ModelSourcePathCache::writeCache(mpLibraryTreeItem);
 }
 
 void ModelWidget::makeFileWritAble()
