@@ -42,7 +42,7 @@ git --version
 
 ```powershell
 # 创建新环境（Python 3.8）
-conda create -n omedit python=3.8 -y
+conda create -n omedit python=3.8 -y/3.10
 
 # 激活环境
 conda activate omedit
@@ -106,7 +106,7 @@ python -c "import zmq; print('pyzmq version:', zmq.zmq_version())"
 ```
 
 
-### 第九步：CMake配置
+### 第五步：CMake配置
 **重要：在此步骤中需要同时满足conda环境和MSVC环境**
 
 ```powershell
@@ -129,7 +129,7 @@ cmake -S .. -B . -G "Visual Studio 16 2019" -A x64 -DQt5_DIR="D:\Qt\5.15.2\msvc2
 - `-DOM_USE_CCACHE=OFF`: 禁用ccache（Windows上可能有问题）
 - `-DOM_OMEDIT_ENABLE_QTWEBENGINE=ON`: 启用WebEngine
 
-### 第十步：编译构建
+### 第六步：编译构建
 
 ```powershell
 # cd build_msvc
@@ -141,7 +141,7 @@ cmake --build . --config Release --parallel 12
 ```
 
 
-### 第十一步：验证构建结果
+### 第七步：验证构建结果
 ```powershell
 # 尝试运行OMEdit
 cd install\bin
