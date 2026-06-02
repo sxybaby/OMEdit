@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 from .EcosParameterSet import EcosParameterSet
 from .lib import dll, EcosLib
