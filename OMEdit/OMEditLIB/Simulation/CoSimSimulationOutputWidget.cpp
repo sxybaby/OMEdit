@@ -6,6 +6,7 @@
 #include "Simulation/SimulationDialog.h"
 #include "MainWindow.h"
 #include "Modeling/MessagesWidget.h"
+#include "OMC/OMCProxy.h"
 #include "Options/OptionsDialog.h"
 
 #include <QCoreApplication>
@@ -18,6 +19,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 
 namespace {
 
@@ -66,6 +68,26 @@ bool shouldForwardStandardOutputMessage(const QString &message)
       || message.startsWith("no parameter overrides", Qt::CaseInsensitive)
       || message.startsWith("COSIM simulation finished", Qt::CaseInsensitive)
       || message.startsWith("[") && message.contains("[cosim]", Qt::CaseInsensitive);
+}
+
+QString sanitizeIdentifier(const QString &name, const QString &fallback)
+{
+  QString result = name;
+  result.replace(QRegularExpression("[^A-Za-z0-9_]"), "_");
+  result.replace(QRegularExpression("_+"), "_");
+  if (result.isEmpty()) {
+    result = fallback;
+  }
+  if (!result.at(0).isLetter() && result.at(0) != '_') {
+    result.prepend('_');
+  }
+  return result;
+}
+
+QString simpleClassName(const QString &className)
+{
+  const int dotIndex = className.lastIndexOf('.');
+  return dotIndex >= 0 ? className.mid(dotIndex + 1) : className;
 }
 
 }
@@ -156,6 +178,11 @@ void CoSimSimulationOutputWidget::start()
     mResultFileLastModifiedDateTime = QFileInfo(plotResultFile).lastModified();
   }
 
+  QString sourceCacheFileName = mTopologyFileName;
+  if (!buildCanvasNativeComponentFMUs(&sourceCacheFileName)) {
+    return;
+  }
+
   QStringList arguments;
   arguments << "-u"
             << runner
@@ -167,8 +194,8 @@ void CoSimSimulationOutputWidget::start()
             << "--result-file" << resultFile
             << "--plot-result-file" << plotResultFile
             << "--log-level" << "info";
-  if (!mTopologyFileName.isEmpty()) {
-    arguments << "--source-cache" << mTopologyFileName;
+  if (!sourceCacheFileName.isEmpty()) {
+    arguments << "--source-cache" << sourceCacheFileName;
   }
 
   appendOutput(tr("Starting COSIM simulation.\nRunner: %1\n").arg(runner));
@@ -194,6 +221,117 @@ QString CoSimSimulationOutputWidget::plotResultFileName() const
 {
   QFileInfo resultFileInfo(resultFileName());
   return resultFileInfo.absoluteDir().absoluteFilePath(resultFileInfo.completeBaseName() + "_omedit_plot.csv");
+}
+
+bool CoSimSimulationOutputWidget::buildCanvasNativeComponentFMUs(QString *resolvedTopologyFileName)
+{
+  if (!resolvedTopologyFileName || mTopologyFileName.isEmpty()) {
+    return true;
+  }
+
+  QFile topologyFile(mTopologyFileName);
+  if (!topologyFile.exists()) {
+    return true;
+  }
+  if (!topologyFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    finishWithMessage(tr("Unable to read COSIM source cache %1.").arg(mTopologyFileName), false);
+    return false;
+  }
+
+  QJsonParseError parseError;
+  QJsonDocument topologyDocument = QJsonDocument::fromJson(topologyFile.readAll(), &parseError);
+  topologyFile.close();
+  if (parseError.error != QJsonParseError::NoError || !topologyDocument.isObject()) {
+    finishWithMessage(tr("Invalid COSIM source cache %1.").arg(mTopologyFileName), false);
+    return false;
+  }
+
+  QJsonObject rootObject = topologyDocument.object();
+  QJsonArray components = rootObject.value("components").toArray();
+  if (components.isEmpty()) {
+    return true;
+  }
+
+  const QFileInfo topologyFileInfo(mTopologyFileName);
+  const QString cacheRoot = topologyFileInfo.absoluteDir().absoluteFilePath(".cosim-cache");
+  OMCProxy *pOMCProxy = MainWindow::instance()->getOMCProxy();
+  const QString originalWorkingDirectory = pOMCProxy->changeDirectory();
+  bool changed = false;
+
+  for (int i = 0; i < components.size(); ++i) {
+    QJsonObject componentObject = components.at(i).toObject();
+    if (componentObject.value("source").toString() != QStringLiteral("native-model")) {
+      continue;
+    }
+
+    const QString componentName = componentObject.value("name").toString();
+    const QString className = componentObject.value("className").toString();
+    if (componentName.isEmpty() || className.isEmpty()) {
+      pOMCProxy->changeDirectory(originalWorkingDirectory);
+      finishWithMessage(tr("COSIM native component is missing name or className."), false);
+      return false;
+    }
+
+    const QString componentCacheDir = QDir(cacheRoot).absoluteFilePath(sanitizeIdentifier(componentName, QStringLiteral("component")));
+    if (!QDir().mkpath(componentCacheDir)) {
+      pOMCProxy->changeDirectory(originalWorkingDirectory);
+      finishWithMessage(tr("Unable to create COSIM FMU cache directory %1.").arg(componentCacheDir), false);
+      return false;
+    }
+
+    const QString fileNamePrefix = sanitizeIdentifier(QString("%1_%2").arg(componentName, simpleClassName(className)), QStringLiteral("model"));
+    const QString expectedFMUFileName = QDir(componentCacheDir).absoluteFilePath(fileNamePrefix + ".fmu");
+    if (QFileInfo::exists(expectedFMUFileName)) {
+      QFile::remove(expectedFMUFileName);
+    }
+
+    appendOutput(tr("building canvas native component FMU with frontend OMC %1: %2\n").arg(componentName, className));
+    pOMCProxy->changeDirectory(componentCacheDir);
+    const QString fmuFileName = pOMCProxy->buildModelFMU(className,
+                                                         QStringLiteral("2.0"),
+                                                         QStringLiteral("cs"),
+                                                         fileNamePrefix,
+                                                         QList<QString>() << QStringLiteral("dynamic"),
+                                                         true);
+    QString resolvedFMUFileName = fmuFileName;
+    if (!resolvedFMUFileName.isEmpty() && QFileInfo(resolvedFMUFileName).isRelative()) {
+      resolvedFMUFileName = QDir(componentCacheDir).absoluteFilePath(resolvedFMUFileName);
+    }
+    if (!QFileInfo::exists(resolvedFMUFileName) && QFileInfo::exists(expectedFMUFileName)) {
+      resolvedFMUFileName = expectedFMUFileName;
+    }
+    if (!QFileInfo::exists(resolvedFMUFileName)) {
+      pOMCProxy->changeDirectory(originalWorkingDirectory);
+      finishWithMessage(tr("Frontend OMC buildModelFMU finished for %1, but no FMU was produced in %2.")
+                        .arg(className, componentCacheDir), false);
+      return false;
+    }
+
+    componentObject.insert("fmuPath", QFileInfo(resolvedFMUFileName).absoluteFilePath());
+    componentObject.insert("source", QStringLiteral("imported-fmu"));
+    components.replace(i, componentObject);
+    changed = true;
+  }
+
+  pOMCProxy->changeDirectory(originalWorkingDirectory);
+  if (!changed) {
+    return true;
+  }
+
+  rootObject.insert("components", components);
+  const QString resolvedFileName = topologyFileInfo.absoluteDir().absoluteFilePath(
+      QString("%1.resolved.cosim.json").arg(topologyFileInfo.completeBaseName()));
+  QFile resolvedFile(resolvedFileName);
+  if (!resolvedFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    pOMCProxy->changeDirectory(originalWorkingDirectory);
+    finishWithMessage(tr("Unable to write resolved COSIM source cache %1.").arg(resolvedFileName), false);
+    return false;
+  }
+  resolvedFile.write(QJsonDocument(rootObject).toJson(QJsonDocument::Indented));
+  resolvedFile.close();
+
+  *resolvedTopologyFileName = resolvedFileName;
+  return true;
 }
 
 void CoSimSimulationOutputWidget::appendOutput(const QString &text)

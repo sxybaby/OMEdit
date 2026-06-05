@@ -10,10 +10,7 @@ import importlib
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -40,10 +37,6 @@ SCALAR_TYPE_ELEMENTS = {
 UNSUPPORTED_TYPE_ELEMENTS = {"Binary", "Clock"}
 SKIPPED_PARAMETER_SUFFIXES = (".start", ".fixed", ".displayUnit")
 MODELICA_BUILTIN_TYPES = {"Real", "Integer", "Boolean", "String"}
-DEFAULT_OMC_PATHS = [
-    Path("/home/cai/project/OpenModelica/build_cmake/install/bin/omc"),
-    Path("/home/cai/project/build/install_cmake/bin/omc"),
-]
 FMU_EXPORT_VERSION = "2.0"
 FMU_EXPORT_TYPE = "cs"
 FMU_EXPORT_PLATFORMS = ["dynamic"]
@@ -334,6 +327,13 @@ def _modelica_sources(component: dict) -> list[Path]:
     return [mo_path.resolve()]
 
 
+def _library_load_expression(class_name: str, modelica_source: Path) -> str | None:
+    """Return a package-level load expression for classes from installed libraries."""
+    if class_name.startswith("Modelica."):
+        return "loadModel(Modelica)"
+    return None
+
+
 def _cache_key(component: dict, modelica_sources: list[Path], platforms: list[str], include_resources: bool) -> str:
     payload = {
         "className": component.get("className", ""),
@@ -354,36 +354,13 @@ def _validate_fmi2_cs_fmu(fmu_path: Path):
     _validate_fmi2_model_description(root, fmu_path)
 
 
-def _find_omc(omc_path: str | None) -> Path:
-    configured_path = omc_path or os.environ.get("OMEDIT_COSIM_OMC")
-    if configured_path:
-        candidate = Path(configured_path).expanduser()
-        if candidate.is_file():
-            return candidate.resolve()
-        raise FileNotFoundError(f"Configured omc does not exist: {candidate}")
-
-    for default_omc_path in DEFAULT_OMC_PATHS:
-        if default_omc_path.is_file():
-            return default_omc_path.resolve()
-
-    path_candidate = shutil.which("omc")
-    if path_candidate:
-        return Path(path_candidate).resolve()
-
-    raise FileNotFoundError(
-        "Could not find omc. Configure --omc-path or OMEDIT_COSIM_OMC, "
-        f"or install omc at one of: {', '.join(str(path) for path in DEFAULT_OMC_PATHS)}."
-    )
-
-
 class MoToFmuConverter:
     def convert(self, component: dict, topology_path: Path, work_dir: Path) -> Path:
         raise NotImplementedError
 
 
-class OmcMoToFmuConverter(MoToFmuConverter):
-    def __init__(self, omc_path: str | None, cache_dir: Path | None, force_rebuild: bool):
-        self.omc_path = _find_omc(omc_path)
+class OMPythonMoToFmuConverter(MoToFmuConverter):
+    def __init__(self, cache_dir: Path | None, force_rebuild: bool):
         self.cache_dir = cache_dir
         self.force_rebuild = force_rebuild
         self.platforms = FMU_EXPORT_PLATFORMS
@@ -448,43 +425,46 @@ class OmcMoToFmuConverter(MoToFmuConverter):
         if expected_fmu_path.exists():
             expected_fmu_path.unlink()
 
-        script = "\n".join([
-            *[f"loadFile({_omc_string(modelica_source)});" for modelica_source in modelica_sources],
-            f"cd({_omc_string(output_dir)});",
-            "buildModelFMU("
-            f"{class_name}, "
-            f"{_omc_string(FMU_EXPORT_VERSION)}, "
-            f"{_omc_string(FMU_EXPORT_TYPE)}, "
-            f"{_omc_string(file_name_prefix)}, "
-            f"{_omc_string_list(self.platforms)}, "
-            f"{_omc_bool(self.include_resources)}"
-            ");",
-            "getErrorString();",
-            "",
-        ])
-
-        with tempfile.NamedTemporaryFile("w", suffix=".mos", encoding="utf-8", delete=False) as script_file:
-            script_file.write(script)
-            script_path = Path(script_file.name)
-
+        session = self._create_ompython_session()
+        build_result = ""
+        error_string = ""
         try:
-            process = subprocess.run(
-                [str(self.omc_path), str(script_path)],
-                cwd=output_dir,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-        finally:
-            script_path.unlink(missing_ok=True)
+            for modelica_source in modelica_sources:
+                load_expression = _library_load_expression(class_name, modelica_source) \
+                    or f"loadFile({_omc_string(modelica_source)})"
+                load_result = self._send_expression(session, load_expression)
+                if load_result is not True and str(load_result).lower() != "true":
+                    error_string = self._get_error_string(session)
+                    raise RuntimeError(
+                        f"{load_expression} failed for {modelica_source} while converting {class_name}.\n"
+                        f"OMPython result: {load_result!r}\n"
+                        f"OMC errors:\n{error_string}"
+                    )
 
-        if process.returncode != 0:
-            raise RuntimeError(
-                f"buildModelFMU failed for {class_name} in {output_dir} with exit code {process.returncode}.\n"
-                f"stdout:\n{process.stdout.strip()}\n"
-                f"stderr:\n{process.stderr.strip()}"
+            self._send_expression(session, f"cd({_omc_string(output_dir)})")
+            build_expression = (
+                "buildModelFMU("
+                f"{class_name}, "
+                f"{_omc_string(FMU_EXPORT_VERSION)}, "
+                f"{_omc_string(FMU_EXPORT_TYPE)}, "
+                f"{_omc_string(file_name_prefix)}, "
+                f"{_omc_string_list(self.platforms)}, "
+                f"{_omc_bool(self.include_resources)}"
+                ")"
             )
+            build_result = self._send_expression(session, build_expression)
+            error_string = self._get_error_string(session)
+        finally:
+            self._close_ompython_session(session)
+
+        if error_string.strip():
+            print(error_string.strip())
+
+        result_path = Path(build_result).expanduser() if isinstance(build_result, str) and build_result else None
+        if result_path and not result_path.is_absolute():
+            result_path = output_dir / result_path
+        if result_path and result_path.is_file():
+            return result_path.resolve()
 
         if expected_fmu_path.is_file():
             return expected_fmu_path.resolve()
@@ -497,16 +477,40 @@ class OmcMoToFmuConverter(MoToFmuConverter):
             f"buildModelFMU finished for {class_name}, but no FMU was produced in {output_dir}.\n"
             f"loaded Modelica sources:\n"
             f"{os.linesep.join(str(source) for source in modelica_sources)}\n"
-            f"stdout:\n{process.stdout.strip()}\n"
-            f"stderr:\n{process.stderr.strip()}"
+            f"OMPython result: {build_result!r}\n"
+            f"OMC errors:\n{error_string.strip()}"
         )
+
+    def _create_ompython_session(self):
+        try:
+            ompython = importlib.import_module("OMPython")
+            session_type = getattr(ompython, "OMCSessionZMQ")
+        except (ImportError, AttributeError) as exc:
+            raise RuntimeError(
+                "Could not import OMPython. Install the OMPython package in the Python "
+                "environment used by OMEdit COSIM, then retry MO to FMU conversion."
+            ) from exc
+        return session_type()
+
+    def _send_expression(self, session, expression: str):
+        return session.sendExpression(expression)
+
+    def _get_error_string(self, session) -> str:
+        error_string = self._send_expression(session, "getErrorString()")
+        return str(error_string or "")
+
+    def _close_ompython_session(self, session):
+        try:
+            session.sendExpression("quit()")
+        except Exception:
+            pass
 
 
 def _create_mo_to_fmu_converter(args: argparse.Namespace, topology_path: Path, work_dir: Path) -> MoToFmuConverter:
-    if args.mo_converter != "omc":
+    if args.mo_converter not in {"ompython", "omc"}:
         raise ValueError(f"Unsupported MO to FMU converter '{args.mo_converter}'.")
     cache_dir = Path(args.fmu_cache_dir).resolve() if args.fmu_cache_dir else None
-    return OmcMoToFmuConverter(args.omc_path, cache_dir, args.force_rebuild_fmu)
+    return OMPythonMoToFmuConverter(cache_dir, args.force_rebuild_fmu)
 
 
 def _resolve_component_fmus(components: list[dict], topology_path: Path, work_dir: Path, args: argparse.Namespace):
@@ -971,8 +975,7 @@ def main() -> int:
     parser.add_argument("--result-file", required=True)
     parser.add_argument("--plot-result-file")
     parser.add_argument("--log-level", default="info")
-    parser.add_argument("--mo-converter", default="omc")
-    parser.add_argument("--omc-path")
+    parser.add_argument("--mo-converter", default="ompython")
     parser.add_argument("--fmu-cache-dir")
     parser.add_argument("--force-rebuild-fmu", action="store_true")
     args = parser.parse_args()

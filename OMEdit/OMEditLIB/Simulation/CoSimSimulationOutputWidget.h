@@ -41,6 +41,7 @@ private:
   QString runnerFileName() const;
   QString resultFileName() const;
   QString plotResultFileName() const;
+  bool buildCanvasNativeComponentFMUs(QString *resolvedTopologyFileName);
   void appendOutput(const QString &text);
   void appendProcessOutput(const QString &text, bool standardError);
   void flushProcessOutputBuffer(QString *pBuffer, bool standardError);
