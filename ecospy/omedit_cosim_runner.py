@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import csv
 import hashlib
 import importlib
@@ -11,22 +12,29 @@ import json
 import os
 import re
 import sys
+import threading
 import zipfile
 from pathlib import Path
+from ctypes import c_char_p, c_void_p
 from xml.etree import ElementTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+_OMEDIT_ROOT = Path(__file__).resolve().parent.parent
+_PROJECT_ROOT = _OMEDIT_ROOT.parent
+_NOVA_ROOT = Path(os.environ.get("OMEDIT_NOVA_ROOT", _PROJECT_ROOT / "ecos_nova")).resolve()
+for _path in (_NOVA_ROOT, _OMEDIT_ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
-_PYTHON_PACKAGE_NAME = "eco" + "spy"
-_API_PREFIX = "E" + "cos"
-_co_sim_module = importlib.import_module(_PYTHON_PACKAGE_NAME)
-CoSimLib = getattr(_co_sim_module, _API_PREFIX + "Lib")
-CoSimSimulation = getattr(_co_sim_module, _API_PREFIX + "Simulation")
-CoSimSimulationStructure = getattr(_co_sim_module, _API_PREFIX + "SimulationStructure")
+_NOVA_PACKAGE_NAME = "nova_sim_py"
+_nova_module = importlib.import_module(_NOVA_PACKAGE_NAME)
+CoSimLib = getattr(_nova_module, "NovaLib")
+CoSimSimulation = getattr(_nova_module, "NovaSimulation")
+CoSimSimulationStructure = getattr(_nova_module, "NovaSimulationStructure")
 CoSimParameterSet = getattr(
-    importlib.import_module(f"{_PYTHON_PACKAGE_NAME}.{_API_PREFIX}ParameterSet"),
-    _API_PREFIX + "ParameterSet",
+    importlib.import_module(f"{_NOVA_PACKAGE_NAME}.NovaParameterSet"),
+    "NovaParameterSet",
 )
+CoSimDll = getattr(importlib.import_module(f"{_NOVA_PACKAGE_NAME}.lib"), "dll")
 
 
 SCALAR_TYPE_ELEMENTS = {
@@ -41,6 +49,68 @@ FMU_EXPORT_VERSION = "2.0"
 FMU_EXPORT_TYPE = "cs"
 FMU_EXPORT_PLATFORMS = ["dynamic"]
 FMU_EXPORT_INCLUDE_RESOURCES = True
+FMU_FAILURE_PATTERNS = (
+    "LOG_ASSERT",
+    "terminated by an assertion",
+    "division leads to inf or nan",
+    "failed at time",
+    "is inf or nan",
+)
+
+
+class NativeOutputCapture:
+    """Capture output written directly to stdout/stderr by native FMU libraries."""
+
+    def __init__(self, max_lines: int = 200):
+        self._lines = deque(maxlen=max_lines)
+        self._old_fds: dict[int, int] = {}
+        self._pipe_read = -1
+        self._pipe_write = -1
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        self._pipe_read, self._pipe_write = os.pipe()
+        self._old_fds = {fd: os.dup(fd) for fd in (1, 2)}
+        os.dup2(self._pipe_write, 1)
+        os.dup2(self._pipe_write, 2)
+        os.close(self._pipe_write)
+        self._pipe_write = -1
+        self._thread = threading.Thread(target=self._read_output, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        for fd, old_fd in self._old_fds.items():
+            os.dup2(old_fd, fd)
+            os.close(old_fd)
+        self._old_fds.clear()
+        if self._thread:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        if self._pipe_read >= 0:
+            try:
+                os.close(self._pipe_read)
+            except OSError:
+                pass
+            self._pipe_read = -1
+
+    def _read_output(self):
+        with os.fdopen(self._pipe_read, "r", encoding="utf-8", errors="replace") as output:
+            self._pipe_read = -1
+            for line in output:
+                line = line.rstrip()
+                if line:
+                    self._lines.append(line)
+
+    def tail(self) -> str:
+        return "\n".join(self._lines)
+
+    def has_failure(self) -> bool:
+        return any(any(pattern in line for pattern in FMU_FAILURE_PATTERNS) for line in self._lines)
 
 
 def _strip_namespace(tag: str) -> str:
@@ -824,32 +894,32 @@ def _resolve_endpoint(endpoint: str, variables_by_component: dict[str, dict[str,
         raise KeyError(f"Endpoint '{endpoint}' was not found in FMU variables.") from exc
 
 
-def _cosim_identifier_for(endpoint: str, variables_by_component: dict[str, dict[str, dict[str, str]]]) -> str:
-    component, variable = _resolve_endpoint(endpoint, variables_by_component)
-    return f"{component}::{variable['name']}"
-
-
 def _make_connection(structure: CoSimSimulationStructure, connection: dict,
                      variables_by_component: dict[str, dict[str, dict[str, str]]]):
     left_component, left_variable = _resolve_endpoint(connection["from"], variables_by_component)
     right_component, right_variable = _resolve_endpoint(connection["to"], variables_by_component)
     if left_variable.get("causality") == "input" and right_variable.get("causality") == "output":
         connection = {"from": connection["to"], "to": connection["from"]}
-    source = _cosim_identifier_for(connection["from"], variables_by_component)
-    sink = _cosim_identifier_for(connection["to"], variables_by_component)
+    source_component, source_variable = _resolve_endpoint(connection["from"], variables_by_component)
+    sink_component, sink_variable = _resolve_endpoint(connection["to"], variables_by_component)
     fmi_type = _connection_type(connection, variables_by_component)
     if fmi_type == "Real":
-        structure.make_real_connection(source, sink)
+        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "real")
     elif fmi_type == "Integer":
-        structure.make_int_connection(source, sink)
+        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "int")
     elif fmi_type == "Boolean":
-        structure.make_bool_connection(source, sink)
-    elif fmi_type == "String":
-        structure.make_string_connection(source, sink)
-    elif fmi_type == "Vector":
-        structure.make_vector_connection(source, sink)
+        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "bool")
+    elif fmi_type in {"String", "Vector"}:
+        raise ValueError(f"Nova C API does not support {fmi_type} connections yet: "
+                         f"{connection['from']} -> {connection['to']}")
     else:
         raise ValueError(f"Unsupported connection type '{fmi_type}'.")
+
+
+def _add_parameter_set_to_structure(structure: CoSimSimulationStructure, name: str, parameter_set: CoSimParameterSet):
+    add_parameter_set = CoSimDll.nova_simulation_structure_add_parameter_set
+    add_parameter_set.argtypes = [c_void_p, c_char_p, c_void_p]
+    add_parameter_set(structure._handle, name.encode(), parameter_set.handle)
 
 
 def _build_parameter_set(components: list[dict], variables_by_component: dict[str, dict[str, dict[str, str]]]):
@@ -925,6 +995,7 @@ def run(args: argparse.Namespace) -> int:
     print(f"COSIM topology: {topology_path}")
     print(f"COSIM result: {result_file}")
     print(f"COSIM plot result: {plot_result_file}")
+    print(f"COSIM step size: {args.step_size}")
 
     variables_by_component: dict[str, dict[str, dict[str, str]]] = {}
     with CoSimSimulationStructure() as structure:
@@ -933,7 +1004,14 @@ def run(args: argparse.Namespace) -> int:
             fmu_path = str(Path(component["fmuPath"]).resolve())
             variables_by_component[component_name] = _read_fmu_variables(Path(fmu_path))
             print(f"adding model {component_name}: {fmu_path}")
-            structure.add_model(component_name, fmu_path)
+            native_output = NativeOutputCapture()
+            with native_output:
+                model_added = structure.add_model(component_name, fmu_path)
+            if not model_added:
+                message = f"Nova failed to add model {component_name}: {fmu_path}"
+                if native_output.tail():
+                    message += "\n" + native_output.tail()
+                raise RuntimeError(message)
 
         for connection in connections:
             print(f"connecting {connection['from']} -> {connection['to']}")
@@ -942,20 +1020,24 @@ def run(args: argparse.Namespace) -> int:
         parameter_set, parameter_count = _build_parameter_set(components, variables_by_component)
         try:
             if parameter_count:
-                structure.add_parameter_set("omedit", parameter_set)
+                _add_parameter_set_to_structure(structure, "omedit", parameter_set)
                 parameter_set_name = "omedit"
                 print(f"added parameter set 'omedit' with {parameter_count} values")
             else:
                 parameter_set_name = None
                 print("no parameter overrides")
 
-            with CoSimSimulation(structure=structure, step_size=args.step_size) as simulation:
-                simulation.add_csv_writer(str(result_file))
-                if not simulation.init(start_time=args.start_time, parameter_set=parameter_set_name):
-                    raise RuntimeError(CoSimLib.get_last_error())
-                simulation.step_until(args.stop_time)
-                simulation.terminate()
-                _write_csv_for_omedit(result_file, plot_result_file)
+            native_output = NativeOutputCapture()
+            with native_output:
+                with CoSimSimulation(structure=structure, step_size=args.step_size) as simulation:
+                    simulation.add_csv_writer(str(result_file))
+                    if not simulation.init(start_time=args.start_time, parameter_set=parameter_set_name):
+                        raise RuntimeError("Nova simulation initialization failed.")
+                    simulation.step_until(args.stop_time)
+                    simulation.terminate()
+            if native_output.has_failure():
+                raise RuntimeError("FMU reported errors during Nova simulation:\n" + native_output.tail())
+            _write_csv_for_omedit(result_file, plot_result_file)
         finally:
             parameter_set.free()
 
