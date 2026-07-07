@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a COSIM co-simulation from OMEdit topology or Modelica source files."""
+"""Run a COSIM co-simulation from OMEdit topology or Modelica source files with Nova."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from xml.etree import ElementTree
 
 _OMEDIT_ROOT = Path(__file__).resolve().parent.parent
 _PROJECT_ROOT = _OMEDIT_ROOT.parent
-_NOVA_ROOT = Path(os.environ.get("OMEDIT_NOVA_ROOT", _PROJECT_ROOT / "ecos_nova")).resolve()
+_NOVA_ROOT = Path(os.environ.get("OMEDIT_NOVA_ROOT", _PROJECT_ROOT / "nova")).resolve()
 for _path in (_NOVA_ROOT, _OMEDIT_ROOT):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
@@ -28,7 +28,11 @@ for _path in (_NOVA_ROOT, _OMEDIT_ROOT):
 _NOVA_PACKAGE_NAME = "nova_sim_py"
 _nova_module = importlib.import_module(_NOVA_PACKAGE_NAME)
 CoSimLib = getattr(_nova_module, "NovaLib")
-CoSimSimulation = getattr(_nova_module, "NovaSimulation")
+CoSimSimulation = getattr(
+    _nova_module,
+    "NovaSimulation",
+    getattr(_nova_module, "NovaEngine"),
+)
 CoSimSimulationStructure = getattr(_nova_module, "NovaSimulationStructure")
 CoSimParameterSet = getattr(
     importlib.import_module(f"{_NOVA_PACKAGE_NAME}.NovaParameterSet"),
