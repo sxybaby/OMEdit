@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a COSIM co-simulation from OMEdit topology or Modelica source files with Nova."""
+"""Run a COSIM co-simulation from OMEdit topology or Modelica source files with nova723."""
 
 from __future__ import annotations
 
@@ -11,16 +11,18 @@ import importlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import zipfile
 from pathlib import Path
-from ctypes import c_char_p, c_void_p
 from xml.etree import ElementTree
 
 _OMEDIT_ROOT = Path(__file__).resolve().parent.parent
 _PROJECT_ROOT = _OMEDIT_ROOT.parent
-_NOVA_ROOT = Path(os.environ.get("OMEDIT_NOVA_ROOT", _PROJECT_ROOT / "nova")).resolve()
+_NOVA_ROOT = Path(os.environ.get("OMEDIT_NOVA723_ROOT", _PROJECT_ROOT / "nova723")).resolve()
 for _path in (_NOVA_ROOT, _OMEDIT_ROOT):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
@@ -38,7 +40,6 @@ CoSimParameterSet = getattr(
     importlib.import_module(f"{_NOVA_PACKAGE_NAME}.NovaParameterSet"),
     "NovaParameterSet",
 )
-CoSimDll = getattr(importlib.import_module(f"{_NOVA_PACKAGE_NAME}.lib"), "dll")
 
 
 SCALAR_TYPE_ELEMENTS = {
@@ -65,12 +66,14 @@ FMU_FAILURE_PATTERNS = (
 class NativeOutputCapture:
     """Capture output written directly to stdout/stderr by native FMU libraries."""
 
-    def __init__(self, max_lines: int = 200):
+    def __init__(self, max_lines: int = 200, echo: bool = False, echo_patterns: tuple[str, ...] = ()):
         self._lines = deque(maxlen=max_lines)
         self._old_fds: dict[int, int] = {}
         self._pipe_read = -1
         self._pipe_write = -1
         self._thread: threading.Thread | None = None
+        self._echo = echo
+        self._echo_patterns = echo_patterns
 
     def __enter__(self):
         sys.stdout.flush()
@@ -109,12 +112,22 @@ class NativeOutputCapture:
                 line = line.rstrip()
                 if line:
                     self._lines.append(line)
+                    if self._echo and (not self._echo_patterns or any(pattern in line for pattern in self._echo_patterns)):
+                        self.debug(line)
 
     def tail(self) -> str:
         return "\n".join(self._lines)
 
     def has_failure(self) -> bool:
         return any(any(pattern in line for pattern in FMU_FAILURE_PATTERNS) for line in self._lines)
+
+    def debug(self, message: str):
+        text = message if message.endswith("\n") else f"{message}\n"
+        old_stdout = self._old_fds.get(1)
+        if old_stdout is not None:
+            os.write(old_stdout, text.encode("utf-8", errors="replace"))
+        else:
+            print(message, flush=True)
 
 
 def _strip_namespace(tag: str) -> str:
@@ -140,6 +153,103 @@ def _load_model_description(fmu_path: Path):
     with zipfile.ZipFile(fmu_path) as archive:
         with archive.open("modelDescription.xml") as model_description:
             return ElementTree.parse(model_description).getroot()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _debug_print_command_output(command: list[str], label: str, max_lines: int = 80):
+    if not shutil.which(command[0]):
+        print(f"[cosim-debug] {label}: command not found: {command[0]}", flush=True)
+        return
+    try:
+        completed = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   timeout=10, check=False)
+    except Exception as exc:
+        print(f"[cosim-debug] {label}: failed to run {' '.join(command)}: {exc}", flush=True)
+        return
+    print(f"[cosim-debug] {label}: exit={completed.returncode}", flush=True)
+    for line in completed.stdout.splitlines()[:max_lines]:
+        print(f"[cosim-debug] {label}: {line}", flush=True)
+
+
+def _debug_print_fmu_symbols(library_path: Path, library_name: str, model_identifier: str):
+    if not shutil.which("nm"):
+        print(f"[cosim-debug] symbols {library_name}: command not found: nm", flush=True)
+        return
+    try:
+        completed = subprocess.run(["nm", "-D", str(library_path)], text=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=10, check=False)
+    except Exception as exc:
+        print(f"[cosim-debug] symbols {library_name}: failed to run nm: {exc}", flush=True)
+        return
+    print(f"[cosim-debug] symbols {library_name}: exit={completed.returncode}", flush=True)
+    patterns = (" fmi2", model_identifier)
+    matched_lines = [
+        line for line in completed.stdout.splitlines()
+        if any(pattern and pattern in line for pattern in patterns)
+    ]
+    if not matched_lines:
+        print(f"[cosim-debug] symbols {library_name}: no fmi2/modelIdentifier symbols matched", flush=True)
+    for line in matched_lines[:80]:
+        print(f"[cosim-debug] symbols {library_name}: {line}", flush=True)
+
+
+def _debug_print_fmu_diagnostics(component_name: str, fmu_path: Path, variables: dict[str, dict[str, str]]):
+    print(f"[cosim-debug] FMU diagnostics begin: component={component_name}", flush=True)
+    try:
+        print(f"[cosim-debug] FMU path: {fmu_path}", flush=True)
+        print(f"[cosim-debug] FMU size: {fmu_path.stat().st_size}", flush=True)
+        print(f"[cosim-debug] FMU sha256: {_file_sha256(fmu_path)}", flush=True)
+
+        root = _load_model_description(fmu_path)
+        co_simulation = _first_child(root, {"CoSimulation"})
+        model_identifier = co_simulation.attrib.get("modelIdentifier", "") if co_simulation is not None else ""
+        print(f"[cosim-debug] FMI version: {root.attrib.get('fmiVersion', '')}", flush=True)
+        print(f"[cosim-debug] FMI modelName: {root.attrib.get('modelName', '')}", flush=True)
+        print(f"[cosim-debug] FMI generationTool: {root.attrib.get('generationTool', '')}", flush=True)
+        print(f"[cosim-debug] FMI guid: {root.attrib.get('guid', '')}", flush=True)
+        print(f"[cosim-debug] FMI CoSimulation.modelIdentifier: {model_identifier}", flush=True)
+        if co_simulation is not None:
+            capability_keys = [
+                "canHandleVariableCommunicationStepSize",
+                "canInterpolateInputs",
+                "canBeInstantiatedOnlyOncePerProcess",
+                "canNotUseMemoryManagementFunctions",
+                "needsExecutionTool",
+            ]
+            capabilities = ", ".join(f"{key}={co_simulation.attrib.get(key, '')}" for key in capability_keys)
+            print(f"[cosim-debug] FMI CoSimulation capabilities: {capabilities}", flush=True)
+
+        category_counts: dict[str, int] = {}
+        for variable in variables.values():
+            category = variable.get("type", "Unknown")
+            category_counts[category] = category_counts.get(category, 0) + 1
+        print(f"[cosim-debug] FMI variable count: {len(variables)} categories={category_counts}", flush=True)
+
+        with zipfile.ZipFile(fmu_path) as archive:
+            names = archive.namelist()
+            binaries = [name for name in names if name.startswith("binaries/") and not name.endswith("/")]
+            print(f"[cosim-debug] FMU binaries: {binaries}", flush=True)
+            source_def = [name for name in names if name.endswith(".def")]
+            print(f"[cosim-debug] FMU def files: {source_def}", flush=True)
+            linux_shared_libraries = [name for name in binaries if "/linux64/" in name and name.endswith(".so")]
+            with tempfile.TemporaryDirectory(prefix="omedit-cosim-fmu-") as tmp_dir:
+                for library_name in linux_shared_libraries:
+                    archive.extract(library_name, tmp_dir)
+                    library_path = Path(tmp_dir) / library_name
+                    print(f"[cosim-debug] FMU linux64 library: {library_name} size={library_path.stat().st_size}",
+                          flush=True)
+                    _debug_print_command_output(["ldd", str(library_path)], f"ldd {library_name}")
+                    _debug_print_fmu_symbols(library_path, library_name, model_identifier)
+    except Exception as exc:
+        print(f"[cosim-debug] FMU diagnostics failed for {component_name}: {exc}", flush=True)
+    print(f"[cosim-debug] FMU diagnostics end: component={component_name}", flush=True)
 
 
 def _sanitize_identifier(name: str, fallback: str = "variable") -> str:
@@ -907,23 +1017,24 @@ def _make_connection(structure: CoSimSimulationStructure, connection: dict,
     source_component, source_variable = _resolve_endpoint(connection["from"], variables_by_component)
     sink_component, sink_variable = _resolve_endpoint(connection["to"], variables_by_component)
     fmi_type = _connection_type(connection, variables_by_component)
+    source = f"{source_component}::{source_variable['name']}"
+    sink = f"{sink_component}::{sink_variable['name']}"
     if fmi_type == "Real":
-        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "real")
+        structure.make_real_connection(source, sink)
     elif fmi_type == "Integer":
-        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "int")
+        structure.make_int_connection(source, sink)
     elif fmi_type == "Boolean":
-        structure.make_connection(source_component, source_variable["name"], sink_component, sink_variable["name"], "bool")
-    elif fmi_type in {"String", "Vector"}:
-        raise ValueError(f"Nova C API does not support {fmi_type} connections yet: "
-                         f"{connection['from']} -> {connection['to']}")
+        structure.make_bool_connection(source, sink)
+    elif fmi_type == "String":
+        structure.make_string_connection(source, sink)
+    elif fmi_type == "Vector":
+        structure.make_vector_connection(source, sink)
     else:
         raise ValueError(f"Unsupported connection type '{fmi_type}'.")
 
 
 def _add_parameter_set_to_structure(structure: CoSimSimulationStructure, name: str, parameter_set: CoSimParameterSet):
-    add_parameter_set = CoSimDll.nova_simulation_structure_add_parameter_set
-    add_parameter_set.argtypes = [c_void_p, c_char_p, c_void_p]
-    add_parameter_set(structure._handle, name.encode(), parameter_set.handle)
+    structure.add_parameter_set(name, parameter_set)
 
 
 def _build_parameter_set(components: list[dict], variables_by_component: dict[str, dict[str, dict[str, str]]]):
@@ -1000,18 +1111,32 @@ def run(args: argparse.Namespace) -> int:
     print(f"COSIM result: {result_file}")
     print(f"COSIM plot result: {plot_result_file}")
     print(f"COSIM step size: {args.step_size}")
+    print(f"[cosim-debug] Python executable: {sys.executable}", flush=True)
+    print(f"[cosim-debug] Python version: {sys.version.replace(os.linesep, ' ')}", flush=True)
+    print(f"[cosim-debug] Nova root: {_NOVA_ROOT}", flush=True)
+    print(f"[cosim-debug] OMEdit root: {_OMEDIT_ROOT}", flush=True)
+    print(f"[cosim-debug] components={len(components)} connections={len(connections)} "
+          f"start={args.start_time} stop={args.stop_time} step={args.step_size}", flush=True)
 
     variables_by_component: dict[str, dict[str, dict[str, str]]] = {}
+    print("[cosim-debug] creating Nova simulation structure", flush=True)
     with CoSimSimulationStructure() as structure:
+        print("[cosim-debug] Nova simulation structure entered", flush=True)
         for component in components:
             component_name = component["name"]
             fmu_path = str(Path(component["fmuPath"]).resolve())
             variables_by_component[component_name] = _read_fmu_variables(Path(fmu_path))
+            _debug_print_fmu_diagnostics(component_name, Path(fmu_path), variables_by_component[component_name])
             print(f"adding model {component_name}: {fmu_path}")
             native_output = NativeOutputCapture()
+            print(f"[cosim-debug] add_model begin: {component_name}", flush=True)
             with native_output:
                 model_added = structure.add_model(component_name, fmu_path)
-            if not model_added:
+            print(f"[cosim-debug] add_model end: {component_name} result={model_added}", flush=True)
+            if native_output.tail():
+                print(f"[cosim-debug] add_model native output tail for {component_name}:\n{native_output.tail()}",
+                      flush=True)
+            if model_added is False:
                 message = f"Nova failed to add model {component_name}: {fmu_path}"
                 if native_output.tail():
                     message += "\n" + native_output.tail()
@@ -1019,32 +1144,64 @@ def run(args: argparse.Namespace) -> int:
 
         for connection in connections:
             print(f"connecting {connection['from']} -> {connection['to']}")
+            print(f"[cosim-debug] connection begin: {connection['from']} -> {connection['to']}", flush=True)
             _make_connection(structure, connection, variables_by_component)
+            print(f"[cosim-debug] connection end: {connection['from']} -> {connection['to']}", flush=True)
 
         parameter_set, parameter_count = _build_parameter_set(components, variables_by_component)
         try:
             if parameter_count:
+                print(f"[cosim-debug] add parameter set begin: count={parameter_count}", flush=True)
                 _add_parameter_set_to_structure(structure, "omedit", parameter_set)
                 parameter_set_name = "omedit"
                 print(f"added parameter set 'omedit' with {parameter_count} values")
+                print("[cosim-debug] add parameter set end", flush=True)
             else:
                 parameter_set_name = None
                 print("no parameter overrides")
 
-            native_output = NativeOutputCapture()
+            native_output = NativeOutputCapture(
+                echo=True,
+                echo_patterns=("fmi2Terminate", "fmi2FreeInstance", *FMU_FAILURE_PATTERNS),
+            )
+            print("[cosim-debug] simulation native block begin", flush=True)
             with native_output:
+                native_output.debug("[cosim-debug] simulation constructor begin")
                 with CoSimSimulation(structure=structure, step_size=args.step_size) as simulation:
+                    native_output.debug("[cosim-debug] simulation constructor/context entered")
+                    native_output.debug(f"[cosim-debug] add_csv_writer begin: {result_file}")
                     simulation.add_csv_writer(str(result_file))
-                    if not simulation.init(start_time=args.start_time, parameter_set=parameter_set_name):
+                    native_output.debug("[cosim-debug] add_csv_writer end")
+                    native_output.debug(f"[cosim-debug] init begin: start={args.start_time} "
+                                        f"parameter_set={parameter_set_name}")
+                    init_ok = simulation.init(start_time=args.start_time, parameter_set=parameter_set_name)
+                    native_output.debug(f"[cosim-debug] init end: result={init_ok}")
+                    if not init_ok:
                         raise RuntimeError("Nova simulation initialization failed.")
+                    native_output.debug(f"[cosim-debug] step_until begin: stop={args.stop_time}")
                     simulation.step_until(args.stop_time)
+                    native_output.debug(f"[cosim-debug] step_until end: stop={args.stop_time}")
+                    native_output.debug("[cosim-debug] terminate begin")
                     simulation.terminate()
+                    native_output.debug("[cosim-debug] terminate end")
+                native_output.debug("[cosim-debug] simulation context exited")
+            print("[cosim-debug] simulation native block end", flush=True)
+            if native_output.tail():
+                print(f"[cosim-debug] simulation native output tail:\n{native_output.tail()}", flush=True)
             if native_output.has_failure():
                 raise RuntimeError("FMU reported errors during Nova simulation:\n" + native_output.tail())
+            print(f"[cosim-debug] raw result exists={result_file.exists()} "
+                  f"size={result_file.stat().st_size if result_file.exists() else 0}", flush=True)
+            print(f"[cosim-debug] OMEdit plot CSV write begin: {plot_result_file}", flush=True)
             _write_csv_for_omedit(result_file, plot_result_file)
+            print(f"[cosim-debug] OMEdit plot CSV write end: exists={plot_result_file.exists()} "
+                  f"size={plot_result_file.stat().st_size if plot_result_file.exists() else 0}", flush=True)
         finally:
+            print("[cosim-debug] parameter set free begin", flush=True)
             parameter_set.free()
+            print("[cosim-debug] parameter set free end", flush=True)
 
+    print("[cosim-debug] Nova simulation structure exited", flush=True)
     print("COSIM simulation finished successfully.")
     return 0
 
