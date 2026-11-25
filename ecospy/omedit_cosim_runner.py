@@ -9,6 +9,7 @@ import csv
 import hashlib
 import importlib
 import json
+import math
 import os
 import re
 import shutil
@@ -35,6 +36,7 @@ CoSimSimulation = getattr(
     "NovaSimulation",
     getattr(_nova_module, "NovaEngine"),
 )
+SimulationListener = importlib.import_module(f"{_NOVA_PACKAGE_NAME}.NovaEngine").SimulationListener
 CoSimSimulationStructure = getattr(_nova_module, "NovaSimulationStructure")
 CoSimParameterSet = getattr(
     importlib.import_module(f"{_NOVA_PACKAGE_NAME}.NovaParameterSet"),
@@ -1079,7 +1081,30 @@ def _validate_components(components: list[dict]):
             raise FileNotFoundError(f"FMU file for component '{name}' does not exist: {fmu_path}")
 
 
-def run(args: argparse.Namespace) -> int:
+class ProgressListener(SimulationListener):
+    def __init__(self, start, stop, notify):
+        self.start = start
+        self.duration = stop - start
+        self.time = start
+        self.percent = -1
+        self.notify = notify
+
+    def report(self, time):
+        if not math.isfinite(time):
+            return
+        self.time = time
+        fraction = (time - self.start) / self.duration
+        percent = min(99, int(100 * max(0.0, min(1.0, fraction))))
+        if percent > self.percent:
+            self.percent = percent
+            self.notify(time, percent)
+
+    def post(self, info):
+        self.report(info.time)
+
+
+def run(args: argparse.Namespace, on_progress=None) -> int:
+    """Call on_progress(simulation_time, percent) on progress changes and after results are written."""
     topology_path = Path(args.topology).resolve() if args.topology else None
     result_file = Path(args.result_file).resolve()
     plot_result_file = Path(args.plot_result_file).resolve() if args.plot_result_file \
@@ -1179,6 +1204,15 @@ def run(args: argparse.Namespace) -> int:
                     if not init_ok:
                         raise RuntimeError("Nova simulation initialization failed.")
                     native_output.debug(f"[cosim-debug] step_until begin: stop={args.stop_time}")
+                    def publish_progress(time, percent):
+                        native_output.debug(f"COSIM progress: {percent}")
+                        if on_progress is not None:
+                            on_progress(time, percent)
+
+                    progress = ProgressListener(args.start_time, args.stop_time, publish_progress)
+                    if math.isfinite(progress.duration) and progress.duration > 0:
+                        simulation.add_listener("omedit-progress", progress)
+                        progress.report(args.start_time)
                     simulation.step_until(args.stop_time)
                     native_output.debug(f"[cosim-debug] step_until end: stop={args.stop_time}")
                     native_output.debug("[cosim-debug] terminate begin")
@@ -1202,6 +1236,8 @@ def run(args: argparse.Namespace) -> int:
             print("[cosim-debug] parameter set free end", flush=True)
 
     print("[cosim-debug] Nova simulation structure exited", flush=True)
+    if on_progress is not None:
+        on_progress(progress.time, 100)
     print("COSIM simulation finished successfully.")
     return 0
 

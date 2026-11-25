@@ -343,8 +343,6 @@ void CoSimSimulationOutputWidget::appendOutput(const QString &text)
 
 void CoSimSimulationOutputWidget::appendProcessOutput(const QString &text, bool standardError)
 {
-  appendOutput(text);
-
   QString *pBuffer = standardError ? &mStandardErrorBuffer : &mStandardOutputBuffer;
   pBuffer->append(text);
 
@@ -354,7 +352,7 @@ void CoSimSimulationOutputWidget::appendProcessOutput(const QString &text, bool 
       break;
     }
 
-    const QString line = pBuffer->left(newlineIndex);
+    const QString line = pBuffer->left(newlineIndex + 1);
     pBuffer->remove(0, newlineIndex + 1);
     addProcessOutputMessage(line, standardError);
   }
@@ -373,6 +371,20 @@ void CoSimSimulationOutputWidget::flushProcessOutputBuffer(QString *pBuffer, boo
 void CoSimSimulationOutputWidget::addProcessOutputMessage(const QString &text, bool standardError)
 {
   const QString message = QString(text).trimmed();
+  const QString progressPrefix = QStringLiteral("COSIM progress: ");
+  if (!standardError && message.startsWith(progressPrefix)) {
+    bool ok = false;
+    const int percent = message.mid(progressPrefix.size()).toInt(&ok);
+    if (ok && percent >= 0 && percent < 100) {
+      if (!mKilled && (mpProgressBar->maximum() == 0 || percent > mpProgressBar->value())) {
+        mpProgressBar->setRange(0, 100);
+        mpProgressBar->setValue(percent);
+        emit updateProgressBar(mpProgressBar);
+      }
+      return;
+    }
+  }
+  appendOutput(text);
   if (message.isEmpty()) {
     return;
   }
@@ -391,12 +403,18 @@ void CoSimSimulationOutputWidget::addProcessOutputMessage(const QString &text, b
 void CoSimSimulationOutputWidget::finishWithMessage(const QString &message, bool success)
 {
   appendOutput(message + "\n");
-  mpProgressBar->setRange(0, 1);
-  mpProgressBar->setValue(success ? 1 : 0);
+  if (mpProgressBar->maximum() == 0) {
+    mpProgressBar->setRange(0, 100);
+    mpProgressBar->setValue(0);
+  }
+  if (success) {
+    mpProgressBar->setValue(100);
+  }
   mpCancelButton->setEnabled(false);
+  emit updateProgressBar(mpProgressBar);
   emit updateText(message);
   MessagesWidget::instance()->addGUIMessage(MessageItem(MessageItem::Modelica, message, Helper::scriptingKind,
-                                                        success ? Helper::notificationLevel : Helper::errorLevel));
+                                                        (success || mKilled) ? Helper::notificationLevel : Helper::errorLevel));
 }
 
 void CoSimSimulationOutputWidget::processStarted()
@@ -419,7 +437,13 @@ void CoSimSimulationOutputWidget::readStandardError()
 
 void CoSimSimulationOutputWidget::processError(QProcess::ProcessError error)
 {
-  Q_UNUSED(error);
+  if (mKilled && error == QProcess::Crashed) {
+    return;
+  }
+  if (error == QProcess::FailedToStart) {
+    finishWithMessage(mpProcess->errorString(), false);
+    return;
+  }
   appendOutput(mpProcess ? mpProcess->errorString() + "\n" : tr("COSIM process error.\n"));
 }
 
@@ -433,10 +457,15 @@ void CoSimSimulationOutputWidget::processFinished(int exitCode, QProcess::ExitSt
   flushProcessOutputBuffer(&mStandardErrorBuffer, true);
   mIsRunning = false;
   const bool success = !mKilled && exitStatus == QProcess::NormalExit && exitCode == 0;
-  const QString message = success
-      ? tr("COSIM simulation of %1 finished. Result file: %2. Plot result file: %3")
-            .arg(mSimulationOptions.getClassName(), resultFileName(), plotResultFileName())
-      : tr("COSIM simulation of %1 failed. Exit code: %2").arg(mSimulationOptions.getClassName()).arg(exitCode);
+  QString message;
+  if (success) {
+    message = tr("COSIM simulation of %1 finished. Result file: %2. Plot result file: %3")
+                  .arg(mSimulationOptions.getClassName(), resultFileName(), plotResultFileName());
+  } else if (mKilled) {
+    message = tr("COSIM simulation of %1 stopped.").arg(mSimulationOptions.getClassName());
+  } else {
+    message = tr("COSIM simulation of %1 failed. Exit code: %2").arg(mSimulationOptions.getClassName()).arg(exitCode);
+  }
   finishWithMessage(message, success);
   if (success) {
     MainWindow::instance()->getSimulationDialog()->cosimSimulationProcessFinished(mSimulationOptions, plotResultFileName(), mResultFileLastModifiedDateTime);
