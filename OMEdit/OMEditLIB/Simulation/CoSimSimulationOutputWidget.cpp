@@ -23,38 +23,6 @@
 
 namespace {
 
-QString coSimPythonPackageDirectoryName()
-{
-  return QStringLiteral("eco") + QStringLiteral("spy");
-}
-
-QString cosimPyDirectory()
-{
-#ifdef OMEDIT_COSIMPY_DIR
-  const QString configuredDirectory = QStringLiteral(OMEDIT_COSIMPY_DIR);
-  if (QFileInfo::exists(configuredDirectory + "/omedit_cosim_runner.py")) {
-    return configuredDirectory;
-  }
-#endif
-
-  const QString packageDirectoryName = coSimPythonPackageDirectoryName();
-  const QStringList candidateDirectories = {
-    QDir::current().absoluteFilePath(packageDirectoryName),
-    QCoreApplication::applicationDirPath() + "/" + packageDirectoryName,
-    QCoreApplication::applicationDirPath() + "/../" + packageDirectoryName,
-    QCoreApplication::applicationDirPath() + "/../../" + packageDirectoryName,
-    QCoreApplication::applicationDirPath() + "/../../../" + packageDirectoryName,
-    "/home/cai/project/OMEdit/" + packageDirectoryName,
-    "/home/cai/project/OMEdit_win/" + packageDirectoryName
-  };
-  for (const QString &candidateDirectory : candidateDirectories) {
-    if (QFileInfo::exists(candidateDirectory + "/omedit_cosim_runner.py")) {
-      return QFileInfo(candidateDirectory).absoluteFilePath();
-    }
-  }
-  return "";
-}
-
 bool shouldForwardStandardOutputMessage(const QString &message)
 {
   return message.startsWith("COSIM topology:", Qt::CaseInsensitive)
@@ -145,20 +113,64 @@ bool CoSimSimulationOutputWidget::hasRunnableTopology(const QString &topologyFil
 
 void CoSimSimulationOutputWidget::start()
 {
-  const QString runner = runnerFileName();
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  QStringList runnerPaths;
+  const QString unisyHome = environment.value("UNISYHOME");
+  QString unisyRunner;
+  if (!unisyHome.isEmpty()) {
+    unisyRunner = QDir::cleanPath(QDir(unisyHome).absoluteFilePath("omedit_cosim_runner_nova723.py"));
+    runnerPaths << unisyRunner;
+  }
+
+  const QStringList customRunnerPaths = {
+    // Edit these script paths in priority order.
+    // QStringLiteral("/path/to/custom_runner.py"),
+    QStringLiteral("ecospy/omedit_cosim_runner.py"),
+  };
+  const QString applicationDir = QCoreApplication::applicationDirPath();
+  const QStringList candidateRoots = {
+    QDir::currentPath(),
+    applicationDir,
+    applicationDir + "/..",
+    applicationDir + "/../..",
+    applicationDir + "/../../.."
+  };
+  for (const QString &path : customRunnerPaths) {
+    if (QDir::isAbsolutePath(path)) {
+      runnerPaths << path;
+    } else {
+      for (const QString &root : candidateRoots) {
+        runnerPaths << QDir::cleanPath(QDir(root).absoluteFilePath(path));
+      }
+    }
+  }
+  runnerPaths.removeDuplicates();
+
+  QString runner;
+  for (const QString &path : runnerPaths) {
+    const QFileInfo candidate(path);
+    if (candidate.isFile()) {
+      runner = candidate.absoluteFilePath();
+      break;
+    }
+  }
   if (runner.isEmpty()) {
-    finishWithMessage(tr("COSIM runner was not found. Expected %1/omedit_cosim_runner.py.")
-                      .arg(coSimPythonPackageDirectoryName()), false);
+    const QString message = runnerPaths.isEmpty()
+        ? tr("Set UNISYHOME or add a COSIM runner path.")
+        : tr("COSIM runner was not found in the following paths.\n%1").arg(runnerPaths.join('\n'));
+    finishWithMessage(message, false);
     return;
+  }
+
+  const QDir runnerDirectory = QFileInfo(runner).absoluteDir();
+  if (runner != unisyRunner && runnerDirectory.dirName() == QStringLiteral("ecospy")) {
+    const QString repositoryRoot = QDir::cleanPath(runnerDirectory.absoluteFilePath(".."));
+    const QString pythonPath = environment.value("PYTHONPATH");
+    environment.insert("PYTHONPATH", pythonPath.isEmpty() ? repositoryRoot : repositoryRoot + QDir::listSeparator() + pythonPath);
   }
 
   mpProcess = new QProcess(this);
   mpProcess->setWorkingDirectory(mSimulationOptions.getWorkingDirectory());
-  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  const QString cosimpyDir = QFileInfo(runner).absolutePath();
-  const QString repositoryRoot = QFileInfo(cosimpyDir).absoluteDir().absolutePath();
-  const QString pythonPath = environment.value("PYTHONPATH");
-  environment.insert("PYTHONPATH", pythonPath.isEmpty() ? repositoryRoot : repositoryRoot + QDir::listSeparator() + pythonPath);
   environment.insert("PYTHONUNBUFFERED", "1");
   mpProcess->setProcessEnvironment(environment);
 
@@ -200,12 +212,6 @@ void CoSimSimulationOutputWidget::start()
 
   appendOutput(tr("Starting COSIM simulation.\nRunner: %1\n").arg(runner));
   mpProcess->start("python3", arguments);
-}
-
-QString CoSimSimulationOutputWidget::runnerFileName() const
-{
-  const QString cosimpyDir = cosimPyDirectory();
-  return cosimpyDir.isEmpty() ? "" : cosimpyDir + "/omedit_cosim_runner.py";
 }
 
 QString CoSimSimulationOutputWidget::resultFileName() const

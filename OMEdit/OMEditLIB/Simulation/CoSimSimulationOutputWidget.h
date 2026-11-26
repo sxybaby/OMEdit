@@ -38,7 +38,6 @@ private slots:
   void cancelSimulation();
 
 private:
-  QString runnerFileName() const;
   QString resultFileName() const;
   QString plotResultFileName() const;
   bool buildCanvasNativeComponentFMUs(QString *resolvedTopologyFileName);
