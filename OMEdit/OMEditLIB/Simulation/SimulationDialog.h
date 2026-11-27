@@ -112,6 +112,7 @@ private:
   QCheckBox *mpLaunchAnimationCheckBox;
 #endif
   QCheckBox *mpCoSimulationCheckBox;
+  QComboBox *mpCoSimulationAlgorithmComboBox;
   // Interactive Simulation Tab
   QWidget *mpInteractiveSimulationTab;
   // Translation Tab

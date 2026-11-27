@@ -28,6 +28,8 @@ bool shouldForwardStandardOutputMessage(const QString &message)
   return message.startsWith("COSIM topology:", Qt::CaseInsensitive)
       || message.startsWith("COSIM result:", Qt::CaseInsensitive)
       || message.startsWith("COSIM plot result:", Qt::CaseInsensitive)
+      || message.startsWith("COSIM algorithm:", Qt::CaseInsensitive)
+      || message.startsWith("COSIM FMU order:", Qt::CaseInsensitive)
       || message.startsWith("adding model ", Qt::CaseInsensitive)
       || message.startsWith("converting native model ", Qt::CaseInsensitive)
       || message.startsWith("using cached FMU ", Qt::CaseInsensitive)
@@ -206,6 +208,10 @@ void CoSimSimulationOutputWidget::start()
             << "--result-file" << resultFile
             << "--plot-result-file" << plotResultFile
             << "--log-level" << "info";
+  const QString algorithm = mSimulationOptions.getCoSimulationAlgorithm();
+  if (algorithm != QStringLiteral("fixed_step")) {
+    arguments << "--algorithm" << algorithm;
+  }
   if (!sourceCacheFileName.isEmpty()) {
     arguments << "--source-cache" << sourceCacheFileName;
   }

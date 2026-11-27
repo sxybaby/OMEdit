@@ -300,6 +300,15 @@ void SimulationDialog::setUpForm()
 #endif
   mpCoSimulationCheckBox = new QCheckBox(tr("Co-Simulation"));
   mpCoSimulationCheckBox->setToolTip(tr("Run the model with COSIM via the OMEdit co-simulation Python runner."));
+  mpCoSimulationAlgorithmComboBox = new QComboBox;
+  mpCoSimulationAlgorithmComboBox->setAccessibleName(tr("Co-Simulation Algorithm"));
+  mpCoSimulationAlgorithmComboBox->setToolTip(tr("Gauss-Seidel runs FMU instances in model declaration order.\n"
+                                                "Strong coupling uses the specified step size as its initial communication step."));
+  mpCoSimulationAlgorithmComboBox->addItem(tr("Parallel Fixed Step (Default)"), QStringLiteral("fixed_step"));
+  mpCoSimulationAlgorithmComboBox->addItem(tr("Gauss-Seidel"), QStringLiteral("gauss_seidel"));
+  mpCoSimulationAlgorithmComboBox->addItem(tr("Strong Coupling"), QStringLiteral("strong_coupling"));
+  mpCoSimulationAlgorithmComboBox->setEnabled(false);
+  connect(mpCoSimulationCheckBox, &QCheckBox::toggled, mpCoSimulationAlgorithmComboBox, &QWidget::setEnabled);
   QGridLayout *pLaunchOptionsLayout = new QGridLayout;
   pLaunchOptionsLayout->setAlignment(Qt::AlignTop);
   pLaunchOptionsLayout->addWidget(mpBuildOnlyCheckBox, 0, 0);
@@ -310,7 +319,8 @@ void SimulationDialog::setUpForm()
 #else
   pLaunchOptionsLayout->addWidget(mpLaunchAlgorithmicDebuggerCheckBox, 1, 0, 1, 2);
 #endif
-  pLaunchOptionsLayout->addWidget(mpCoSimulationCheckBox, 2, 0, 1, 2);
+  pLaunchOptionsLayout->addWidget(mpCoSimulationCheckBox, 2, 0);
+  pLaunchOptionsLayout->addWidget(mpCoSimulationAlgorithmComboBox, 2, 1);
   // set General Tab Layout
   QGridLayout *pGeneralTabLayout = new QGridLayout;
   pGeneralTabLayout->setAlignment(Qt::AlignTop);
@@ -993,6 +1003,8 @@ void SimulationDialog::applySimulationOptions(SimulationOptions simulationOption
   mpLaunchAnimationCheckBox->setChecked(simulationOptions.getSimulateWithAnimation());
 #endif
   mpCoSimulationCheckBox->setChecked(simulationOptions.getCoSimulation());
+  currentIndex = mpCoSimulationAlgorithmComboBox->findData(simulationOptions.getCoSimulationAlgorithm());
+  mpCoSimulationAlgorithmComboBox->setCurrentIndex(currentIndex >= 0 ? currentIndex : 0);
   // build only
   mpBuildOnlyCheckBox->setChecked(simulationOptions.getBuildOnly());
   // Translation Flags
@@ -1202,6 +1214,7 @@ SimulationOptions SimulationDialog::createSimulationOptions()
   simulationOptions.setSimulateWithAnimation(mpLaunchAnimationCheckBox->isChecked());
 #endif
   simulationOptions.setCoSimulation(mpCoSimulationCheckBox->isChecked());
+  simulationOptions.setCoSimulationAlgorithm(mpCoSimulationAlgorithmComboBox->currentData().toString());
 
   mpTranslationFlagsWidget->createSimulationOptions(&simulationOptions);
 

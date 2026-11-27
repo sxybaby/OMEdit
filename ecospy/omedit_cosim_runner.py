@@ -8,6 +8,7 @@ from collections import deque
 import csv
 import hashlib
 import importlib
+import inspect
 import json
 import math
 import os
@@ -1011,7 +1012,7 @@ def _resolve_endpoint(endpoint: str, variables_by_component: dict[str, dict[str,
 
 
 def _make_connection(structure: CoSimSimulationStructure, connection: dict,
-                     variables_by_component: dict[str, dict[str, dict[str, str]]]):
+                     variables_by_component: dict[str, dict[str, dict[str, str]]]) -> tuple[str, str]:
     left_component, left_variable = _resolve_endpoint(connection["from"], variables_by_component)
     right_component, right_variable = _resolve_endpoint(connection["to"], variables_by_component)
     if left_variable.get("causality") == "input" and right_variable.get("causality") == "output":
@@ -1033,6 +1034,32 @@ def _make_connection(structure: CoSimSimulationStructure, connection: dict,
         structure.make_vector_connection(source, sink)
     else:
         raise ValueError(f"Unsupported connection type '{fmi_type}'.")
+    return source, sink
+
+
+def _validate_strong_coupling(variables_by_component: dict[str, dict[str, dict[str, str]]],
+                              connections: set[tuple[str, str]]):
+    force_sources = []
+    velocity_sources = []
+    for name, variables in variables_by_component.items():
+        real_ports = {variable["name"] for variable in variables.values() if variable["type"] == "Real"}
+        if {"F", "V_input"} <= real_ports:
+            force_sources.append(name)
+        if {"V", "F_input"} <= real_ports:
+            velocity_sources.append(name)
+
+    if len(force_sources) != 1 or len(velocity_sources) != 1 or force_sources == velocity_sources:
+        raise ValueError("Strong coupling requires one FMU with Real ports F and V_input "
+                         "and a separate FMU with Real ports V and F_input.")
+
+    force, velocity = force_sources[0], velocity_sources[0]
+    for source, output, sink, input_port in ((force, "F", velocity, "F_input"),
+                                             (velocity, "V", force, "V_input")):
+        if (variables_by_component[source][output]["causality"] != "output"
+                or variables_by_component[sink][input_port]["causality"] != "input"
+                or (f"{source}::{output}", f"{sink}::{input_port}") not in connections):
+            raise ValueError(f"Strong coupling requires a connection from Real output {source}.{output} "
+                             f"to Real input {sink}.{input_port}.")
 
 
 def _add_parameter_set_to_structure(structure: CoSimSimulationStructure, name: str, parameter_set: CoSimParameterSet):
@@ -1105,6 +1132,14 @@ class ProgressListener(SimulationListener):
 
 def run(args: argparse.Namespace, on_progress=None) -> int:
     """Call on_progress(simulation_time, percent) on progress changes and after results are written."""
+    algorithm = getattr(args, "algorithm", "fixed_step")
+    engine_options = {}
+    if algorithm != "fixed_step":
+        if "algorithm" not in inspect.signature(CoSimSimulation).parameters:
+            raise RuntimeError(f"Nova at {_NOVA_ROOT} does not support {algorithm}. "
+                               "Set OMEDIT_NOVA723_ROOT to a Nova build with algorithm support.")
+        engine_options["algorithm"] = algorithm
+
     topology_path = Path(args.topology).resolve() if args.topology else None
     result_file = Path(args.result_file).resolve()
     plot_result_file = Path(args.plot_result_file).resolve() if args.plot_result_file \
@@ -1130,6 +1165,10 @@ def run(args: argparse.Namespace, on_progress=None) -> int:
         print("warning: no Modelica connect() equations were found for COSIM.")
     _resolve_component_fmus(components, topology_path, result_file.parent, args)
     _validate_components(components)
+
+    if algorithm == "gauss_seidel":
+        order = [component["name"] for component in components]
+        engine_options["algorithm"] = {"type": algorithm, "order": order}
 
     CoSimLib.set_log_level(args.log_level)
     print(f"COSIM topology: {topology_path}")
@@ -1167,11 +1206,14 @@ def run(args: argparse.Namespace, on_progress=None) -> int:
                     message += "\n" + native_output.tail()
                 raise RuntimeError(message)
 
+        resolved_connections = set()
         for connection in connections:
             print(f"connecting {connection['from']} -> {connection['to']}")
             print(f"[cosim-debug] connection begin: {connection['from']} -> {connection['to']}", flush=True)
-            _make_connection(structure, connection, variables_by_component)
+            resolved_connections.add(_make_connection(structure, connection, variables_by_component))
             print(f"[cosim-debug] connection end: {connection['from']} -> {connection['to']}", flush=True)
+        if algorithm == "strong_coupling":
+            _validate_strong_coupling(variables_by_component, resolved_connections)
 
         parameter_set, parameter_count = _build_parameter_set(components, variables_by_component)
         try:
@@ -1192,7 +1234,7 @@ def run(args: argparse.Namespace, on_progress=None) -> int:
             print("[cosim-debug] simulation native block begin", flush=True)
             with native_output:
                 native_output.debug("[cosim-debug] simulation constructor begin")
-                with CoSimSimulation(structure=structure, step_size=args.step_size) as simulation:
+                with CoSimSimulation(structure=structure, step_size=args.step_size, **engine_options) as simulation:
                     native_output.debug("[cosim-debug] simulation constructor/context entered")
                     native_output.debug(f"[cosim-debug] add_csv_writer begin: {result_file}")
                     simulation.add_csv_writer(str(result_file))
@@ -1203,6 +1245,9 @@ def run(args: argparse.Namespace, on_progress=None) -> int:
                     native_output.debug(f"[cosim-debug] init end: result={init_ok}")
                     if not init_ok:
                         raise RuntimeError("Nova simulation initialization failed.")
+                    native_output.debug(f"COSIM algorithm: {algorithm}")
+                    if algorithm == "gauss_seidel":
+                        native_output.debug(f"COSIM FMU order: {', '.join(order)}")
                     native_output.debug(f"[cosim-debug] step_until begin: stop={args.stop_time}")
                     def publish_progress(time, percent):
                         native_output.debug(f"COSIM progress: {percent}")
@@ -1251,6 +1296,7 @@ def main() -> int:
     parser.add_argument("--start-time", type=float, required=True)
     parser.add_argument("--stop-time", type=float, required=True)
     parser.add_argument("--step-size", type=float, required=True)
+    parser.add_argument("--algorithm", choices=("fixed_step", "gauss_seidel", "strong_coupling"), default="fixed_step")
     parser.add_argument("--result-file", required=True)
     parser.add_argument("--plot-result-file")
     parser.add_argument("--log-level", default="info")
