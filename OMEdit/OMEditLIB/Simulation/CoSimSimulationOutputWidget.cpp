@@ -115,13 +115,6 @@ void CoSimSimulationOutputWidget::start()
 {
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
   QStringList runnerPaths;
-  const QString unisyHome = environment.value("UNISYHOME");
-  QString unisyRunner;
-  if (!unisyHome.isEmpty()) {
-    unisyRunner = QDir::cleanPath(QDir(unisyHome).absoluteFilePath("omedit_cosim_runner_nova723.py"));
-    runnerPaths << unisyRunner;
-  }
-
   const QStringList customRunnerPaths = {
     // Edit these script paths in priority order.
     // QStringLiteral("/path/to/custom_runner.py"),
@@ -143,6 +136,13 @@ void CoSimSimulationOutputWidget::start()
         runnerPaths << QDir::cleanPath(QDir(root).absoluteFilePath(path));
       }
     }
+  }
+
+  const QString unisyHome = environment.value("UNISYHOME");
+  QString unisyRunner;
+  if (!unisyHome.isEmpty()) {
+    unisyRunner = QDir::cleanPath(QDir(unisyHome).absoluteFilePath("omedit_cosim_runner_nova723.py"));
+    runnerPaths << unisyRunner;
   }
   runnerPaths.removeDuplicates();
 

@@ -107,3 +107,5 @@ object_script.*
 moc_*.cpp
 qrc_*.cpp
 ui_*.h
+build_omedit.sh
+start_omedit.sh
