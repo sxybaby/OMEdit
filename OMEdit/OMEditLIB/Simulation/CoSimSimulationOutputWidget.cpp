@@ -138,11 +138,11 @@ void CoSimSimulationOutputWidget::start()
     }
   }
 
-  const QString unisyHome = environment.value("UNISYHOME");
-  QString unisyRunner;
-  if (!unisyHome.isEmpty()) {
-    unisyRunner = QDir::cleanPath(QDir(unisyHome).absoluteFilePath("omedit_cosim_runner_nova723.py"));
-    runnerPaths << unisyRunner;
+  const QString unisymHome = environment.value("UNISYMHOME");
+  QString unisymRunner;
+  if (!unisymHome.isEmpty()) {
+    unisymRunner = QDir::cleanPath(QDir(unisymHome).absoluteFilePath("omedit_cosim_runner_nova723.py"));
+    runnerPaths << unisymRunner;
   }
   runnerPaths.removeDuplicates();
 
@@ -156,14 +156,14 @@ void CoSimSimulationOutputWidget::start()
   }
   if (runner.isEmpty()) {
     const QString message = runnerPaths.isEmpty()
-        ? tr("Set UNISYHOME or add a COSIM runner path.")
+        ? tr("Set UNISYMHOME or add a COSIM runner path.")
         : tr("COSIM runner was not found in the following paths.\n%1").arg(runnerPaths.join('\n'));
     finishWithMessage(message, false);
     return;
   }
 
   const QDir runnerDirectory = QFileInfo(runner).absoluteDir();
-  if (runner != unisyRunner && runnerDirectory.dirName() == QStringLiteral("ecospy")) {
+  if (runner != unisymRunner && runnerDirectory.dirName() == QStringLiteral("ecospy")) {
     const QString repositoryRoot = QDir::cleanPath(runnerDirectory.absoluteFilePath(".."));
     const QString pythonPath = environment.value("PYTHONPATH");
     environment.insert("PYTHONPATH", pythonPath.isEmpty() ? repositoryRoot : repositoryRoot + QDir::listSeparator() + pythonPath);
