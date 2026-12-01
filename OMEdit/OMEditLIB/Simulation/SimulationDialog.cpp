@@ -59,7 +59,9 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDockWidget>
+#include <QFileDialog>
 #include <QMessageBox>
+#include <QProcessEnvironment>
 
 #include <limits>
 
@@ -89,7 +91,7 @@ QString cosimSourceCacheFileName(const SimulationOptions &simulationOptions)
  * \param pParent
  */
 SimulationDialog::SimulationDialog(QWidget *pParent)
-  : QDialog(pParent)
+  : QDialog(pParent), mpLibraryTreeItem(nullptr), mIsReSimulate(false)
 {
   resize(550, 550);
   setUpForm();
@@ -309,6 +311,11 @@ void SimulationDialog::setUpForm()
   mpCoSimulationAlgorithmComboBox->addItem(tr("Strong Coupling"), QStringLiteral("strong_coupling"));
   mpCoSimulationAlgorithmComboBox->setEnabled(false);
   connect(mpCoSimulationCheckBox, &QCheckBox::toggled, mpCoSimulationAlgorithmComboBox, &QWidget::setEnabled);
+  mpExportSSPButton = new QPushButton(tr("Export SSP..."));
+  mpExportSSPButton->setAutoDefault(false);
+  mpExportSSPButton->setDefault(false);
+  mpExportSSPButton->setToolTip(tr("Export the model as an SSP package without running a simulation."));
+  connect(mpExportSSPButton, &QPushButton::clicked, this, &SimulationDialog::exportSSP);
   QGridLayout *pLaunchOptionsLayout = new QGridLayout;
   pLaunchOptionsLayout->setAlignment(Qt::AlignTop);
   pLaunchOptionsLayout->addWidget(mpBuildOnlyCheckBox, 0, 0);
@@ -321,6 +328,7 @@ void SimulationDialog::setUpForm()
 #endif
   pLaunchOptionsLayout->addWidget(mpCoSimulationCheckBox, 2, 0);
   pLaunchOptionsLayout->addWidget(mpCoSimulationAlgorithmComboBox, 2, 1);
+  pLaunchOptionsLayout->addWidget(mpExportSSPButton, 3, 0, 1, 2, Qt::AlignLeft);
   // set General Tab Layout
   QGridLayout *pGeneralTabLayout = new QGridLayout;
   pGeneralTabLayout->setAlignment(Qt::AlignTop);
@@ -1764,6 +1772,111 @@ bool SimulationDialog::saveModelBeforeCoSimulation()
   }
 
   return MainWindow::instance()->getLibraryWidget()->saveLibraryTreeItem(mpLibraryTreeItem);
+}
+
+void SimulationDialog::exportSSP()
+{
+  if (mpSSPExportProcess) {
+    return;
+  }
+  const auto report = [](const QString &message, bool success) {
+    MessagesWidget::instance()->addGUIMessage(MessageItem(MessageItem::Modelica, message.toHtmlEscaped(),
+        Helper::scriptingKind, success ? Helper::notificationLevel : Helper::errorLevel));
+  };
+  if (mIsReSimulate || !mpLibraryTreeItem || !mpLibraryTreeItem->isModelica()) {
+    report(tr("Open the simulation setup for a Modelica model before exporting it to SSP."), false);
+    return;
+  }
+  ModelWidget *pModelWidget = mpLibraryTreeItem->getModelWidget();
+  if (!saveModelBeforeCoSimulation()) {
+    return;
+  }
+  if (pModelWidget) {
+    mpLibraryTreeItem = pModelWidget->getLibraryTreeItem();
+  }
+  const QString className = mpLibraryTreeItem->getNameStructure();
+  const QString modelPath = mpLibraryTreeItem->getFileName().isEmpty()
+      ? MainWindow::instance()->getOMCProxy()->getSourceFile(className) : mpLibraryTreeItem->getFileName();
+  const QFileInfo modelFile(modelPath);
+  if (!modelFile.isFile()) {
+    report(tr("Save the model to a Modelica file before exporting it to SSP."), false);
+    return;
+  }
+
+  QFileDialog dialog(this, tr("Export SSP"), modelFile.absolutePath(), tr("SSP Files (*.ssp)"));
+  dialog.setAcceptMode(QFileDialog::AcceptSave);
+  dialog.setDefaultSuffix("ssp");
+  dialog.selectFile(mpLibraryTreeItem->getName() + ".ssp");
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  const QString sspPath = dialog.selectedFiles().constFirst();
+
+  // Keep the simulation runner lookup and environment unchanged; resolve only this export process here.
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  const QString applicationDir = QCoreApplication::applicationDirPath();
+  const QStringList roots = {QDir::currentPath(), applicationDir, applicationDir + "/..",
+                             applicationDir + "/../..", applicationDir + "/../../.."};
+  QStringList runnerPaths;
+  for (const QString &root : roots) {
+    runnerPaths << QDir::cleanPath(QDir(root).absoluteFilePath("ecospy/omedit_cosim_runner.py"));
+  }
+  const QString unisymHome = environment.value("UNISYMHOME");
+  if (!unisymHome.isEmpty()) {
+    runnerPaths << QDir(unisymHome).absoluteFilePath("omedit_cosim_runner_nova723.py");
+  }
+  QString runner;
+  for (const QString &path : runnerPaths) {
+    if (QFileInfo(path).isFile()) {
+      runner = QFileInfo(path).absoluteFilePath();
+      break;
+    }
+  }
+  if (runner.isEmpty()) {
+    report(tr("COSIM runner was not found in the following paths.\n%1").arg(runnerPaths.join('\n')), false);
+    return;
+  }
+  const QDir runnerDirectory = QFileInfo(runner).absoluteDir();
+  if (runnerDirectory.dirName() == QStringLiteral("ecospy")) {
+    const QString repositoryRoot = QDir::cleanPath(runnerDirectory.absoluteFilePath(".."));
+    const QString pythonPath = environment.value("PYTHONPATH");
+    environment.insert("PYTHONPATH", pythonPath.isEmpty() ? repositoryRoot : repositoryRoot + QDir::listSeparator() + pythonPath);
+  }
+
+  ModelSourcePathCache::writeCache(mpLibraryTreeItem);
+  QProcess *pProcess = new QProcess(this);
+  mpSSPExportProcess = pProcess;
+  mpExportSSPButton->setEnabled(false);
+  pProcess->setProcessEnvironment(environment);
+  pProcess->setWorkingDirectory(modelFile.absolutePath());
+  const auto finish = [this, pProcess, report](const QString &message, bool success) {
+    report(message, success);
+    mpSSPExportProcess = nullptr;
+    mpExportSSPButton->setEnabled(true);
+    pProcess->deleteLater();
+  };
+#if QT_VERSION >= QT_VERSION_CHECK(5, 6, 0)
+  connect(pProcess, &QProcess::errorOccurred, this,
+#else
+  connect(pProcess, static_cast<void (QProcess::*)(QProcess::ProcessError)>(&QProcess::error), this,
+#endif
+          [pProcess, finish](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) {
+      finish(tr("SSP export failed: %1").arg(pProcess->errorString()), false);
+    }
+  });
+  connect(pProcess, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
+          [pProcess, sspPath, finish](int exitCode, QProcess::ExitStatus status) {
+    if (status == QProcess::NormalExit && exitCode == 0 && QFileInfo(sspPath).isFile()) {
+      finish(tr("SSP exported to %1").arg(sspPath), true);
+    } else {
+      const QString error = QString::fromLocal8Bit(pProcess->readAllStandardError()).trimmed();
+      finish(tr("SSP export failed: %1").arg(error.isEmpty() ? pProcess->errorString() : error), false);
+    }
+  });
+  report(tr("Exporting SSP to %1...").arg(sspPath), true);
+  pProcess->start("python3", {"-u", runner, "--model-file", modelFile.absoluteFilePath(),
+                            "--class-name", className, "--export-ssp", sspPath});
 }
 
 /*!

@@ -57,6 +57,7 @@ class Label;
 class SimulationOutputWidget;
 class LibraryTreeItem;
 class TranslationFlagsWidget;
+class QProcess;
 
 class SimulationDialog : public QDialog
 {
@@ -113,6 +114,7 @@ private:
 #endif
   QCheckBox *mpCoSimulationCheckBox;
   QComboBox *mpCoSimulationAlgorithmComboBox;
+  QPushButton *mpExportSSPButton;
   // Interactive Simulation Tab
   QWidget *mpInteractiveSimulationTab;
   // Translation Tab
@@ -185,6 +187,7 @@ private:
   QString mClassName;
   QString mFileName;
   bool mIsReSimulate;
+  QProcess *mpSSPExportProcess = nullptr;
   // interactive simulation
   QMap<int, OpcUaClient*> mOpcUaClientsMap;
 
@@ -224,6 +227,7 @@ public slots:
   void simulate();
   void reject();
 private slots:
+  void exportSSP();
   void resultFileNameChanged(int index);
   void showVariableFilterHelp();
 };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a COSIM co-simulation from OMEdit topology or Modelica source files with nova723."""
+"""Simulate or export SSP from OMEdit topology or Modelica source files with Nova."""
 
 from __future__ import annotations
 
@@ -1287,25 +1287,78 @@ def run(args: argparse.Namespace, on_progress=None) -> int:
     return 0
 
 
+def export_ssp(args: argparse.Namespace) -> int:
+    """Export through Nova without creating or running a simulation engine."""
+    if not callable(getattr(CoSimSimulationStructure, "export_ssp", None)):
+        raise RuntimeError(f"Nova at {_NOVA_ROOT} does not support SSP export. "
+                           "Set OMEDIT_NOVA723_ROOT to a Nova build with SSP export support.")
+    output_path = Path(args.export_ssp).resolve()
+    if output_path.suffix.lower() != ".ssp":
+        raise ValueError("SSP export requires a .ssp output path.")
+    topology_path = Path(args.topology).resolve() if args.topology else None
+    if args.model_file:
+        if not args.class_name:
+            raise ValueError("--class-name is required when --model-file is used.")
+        model_file = Path(args.model_file).resolve()
+        source_cache = Path(args.source_cache).resolve() if args.source_cache else topology_path
+        if source_cache is None:
+            source_cache = model_file.with_name(f"{args.class_name}.cosim.json")
+        topology = _build_topology_from_modelica(model_file, args.class_name, source_cache)
+        topology_path = source_cache if source_cache.is_file() else model_file
+    elif topology_path:
+        with topology_path.open("r", encoding="utf-8") as topology_file:
+            topology = json.load(topology_file)
+    else:
+        raise ValueError("Either --topology or --model-file must be provided.")
+
+    components = topology.get("components", [])
+    # Nova currently rejects parameter sets; do not silently drop Modelica modifiers.
+    if any(component.get("parameters") for component in components):
+        raise ValueError("SSP export does not yet support component parameter overrides.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _resolve_component_fmus(components, topology_path, output_path.parent, args)
+    _validate_components(components)
+    CoSimLib.set_log_level(args.log_level)
+    with CoSimSimulationStructure() as structure:
+        variables_by_component = {}
+        for component in components:
+            name = component["name"]
+            fmu_path = Path(component["fmuPath"]).resolve()
+            variables_by_component[name] = _read_fmu_variables(fmu_path)
+            if structure.add_model(name, str(fmu_path)) is False:
+                raise RuntimeError(f"Nova failed to add model {name}: {fmu_path}")
+        for connection in topology.get("connections", []):
+            _make_connection(structure, connection, variables_by_component)
+        structure.export_ssp(output_path)
+    print(f"COSIM SSP: {output_path}", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--topology")
     parser.add_argument("--model-file")
     parser.add_argument("--class-name")
     parser.add_argument("--source-cache")
-    parser.add_argument("--start-time", type=float, required=True)
-    parser.add_argument("--stop-time", type=float, required=True)
-    parser.add_argument("--step-size", type=float, required=True)
+    parser.add_argument("--export-ssp", metavar="PATH", help="Export an SSP package without running a simulation.")
+    parser.add_argument("--start-time", type=float)
+    parser.add_argument("--stop-time", type=float)
+    parser.add_argument("--step-size", type=float)
     parser.add_argument("--algorithm", choices=("fixed_step", "gauss_seidel", "strong_coupling"), default="fixed_step")
-    parser.add_argument("--result-file", required=True)
+    parser.add_argument("--result-file")
     parser.add_argument("--plot-result-file")
     parser.add_argument("--log-level", default="info")
     parser.add_argument("--mo-converter", default="ompython")
     parser.add_argument("--fmu-cache-dir")
     parser.add_argument("--force-rebuild-fmu", action="store_true")
     args = parser.parse_args()
+    if args.export_ssp is None:
+        required = ("start_time", "stop_time", "step_size", "result_file")
+        missing = ["--" + name.replace("_", "-") for name in required if getattr(args, name) is None]
+        if missing:
+            parser.error(f"the following arguments are required: {', '.join(missing)}")
     try:
-        return run(args)
+        return export_ssp(args) if args.export_ssp is not None else run(args)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
